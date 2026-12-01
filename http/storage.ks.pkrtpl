@@ -10,7 +10,18 @@
 # always fails it. It has no kickstart option for an LVM UUID, which is why
 # %pre creates the volumes.
 ignoredisk --only-use=sda
-bootloader --timeout=3 --location=mbr --boot-drive=sda --append="console=tty0 console=ttyS0,115200n8 no_timer_check net.ifnames=0"
+# The console is the VGA one, which is what XCP-ng shows; no serial console
+# (console=ttyS0). On Xen, kernels with a timekeeping regression from Linux
+# 6.12.5 (fixed upstream by "time/jiffies: Register jiffies clocksource before
+# usage") stall at boot while they bring up each secondary vCPU, with the
+# kernel's timestamps frozen. XCP-ng users report that printing to Xen's
+# emulated serial port accounts for most of that stall. Listing ttyS0 last would
+# also make it /dev/console, so systemd's messages and an emergency shell would
+# go to the serial port, where XCP-ng doesn't show them.
+# The installer still logs to the serial port (each template's boot_command),
+# so a build's serial.log covers the install, but not the installed system's
+# boots.
+bootloader --timeout=3 --location=mbr --boot-drive=sda --append="console=tty0 no_timer_check net.ifnames=0"
 
 part /boot --onpart=sda2 --noformat
 volgroup vg0 --noformat
