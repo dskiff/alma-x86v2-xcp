@@ -218,8 +218,11 @@ jobs:
 
       # Release assets must be under 2 GiB, which the raw VHD may not be, so it
       # ships zstd-compressed. Each image also gets a checksum file (for the
-      # .vhd and the .vhd.zst) and a tarball of the rest of its build
-      # directory: the build evidence and the serial log.
+      # .vhd and the .vhd.zst), its content digest (.content-digest, from
+      # scripts/image-digest.sh), and a tarball of the rest of its build
+      # directory: the build evidence, the content digest's manifests and the
+      # serial log. Two builds of the same commit have the same content
+      # digest, though not the same VHD bytes.
       #
       # Assets are named <image>-<AlmaLinux version>-<release>, such as
       # alma9-9.9-v0.20261207.0.vhd.zst. The version is the one the image has
@@ -259,6 +262,12 @@ jobs:
           fi
           printf '%s  %s\n' "${digest}" "${name}.vhd" >"${dist}/${name}.SHA256SUMS"
           (cd "${dist}" && sha256sum "${name}.vhd.zst" >> "${name}.SHA256SUMS")
+          content_digest="$(<"${build_dir}/content-digest/DIGEST")"
+          if [[ ! "${content_digest}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::${build_dir}/content-digest/DIGEST doesn't hold a SHA-256 digest"
+            exit 1
+          fi
+          printf '%s\n' "${content_digest}" >"${dist}/${name}.content-digest"
           tar -C "${build_dir}" --exclude="${build_name}.vhd" --exclude="packer-${IMAGE}" \
             -czf "${dist}/${name}.evidence.tar.gz" .
 

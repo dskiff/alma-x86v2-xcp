@@ -134,7 +134,7 @@ titles=()
     echo "| ${image} | ${version} | \`${iso}\` | \`${digest}\` |"
   done
   echo
-  echo "Each \`.SHA256SUMS\` also covers the decompressed \`.vhd\`. Each \`.evidence.tar.gz\` holds the build's package list, CIS scan report and serial log."
+  echo "Each \`.SHA256SUMS\` also covers the decompressed \`.vhd\`. Each \`.content-digest\` is the image's content digest, which a rebuild of the same commit reproduces (\`scripts/image-digest.sh\`). Each \`.evidence.tar.gz\` holds the build's package list, CIS scan report, content digest manifests and serial log."
   echo
   if [[ -z "${base}" ]]; then
     echo "## Package changes"

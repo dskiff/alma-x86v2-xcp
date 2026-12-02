@@ -12,6 +12,10 @@
 #    reproducible. Release builds always normalize (FINALIZE_REQUIRE_NORMALIZE=1).
 # 3. Converts the raw file to <build dir>/<build dir name>.vhd, with a fixed
 #    VHD footer (scripts/vhd-footer.py), and writes SHA256SUMS.
+# 4. Writes the VHD's content digest to <build dir>/content-digest/
+#    (scripts/image-digest.sh), when it could normalize: two builds of the
+#    same commit and lockfile have the same digest, even though their VHDs'
+#    bytes differ.
 #
 # The timestamp everything is clamped to is the newest package's build time,
 # from the build evidence (scripts/collect-evidence.sh).
@@ -70,6 +74,18 @@ fi
 # vpc => vhd; see https://docs.openstack.org/image-guide/convert-images.html
 qemu-img convert -O vpc "${raw}" "${vhd}"
 python3 "${here}/vhd-footer.py" "${vhd}" "${epoch}" "${image}"
+
+rm -f "${raw}"
+
+if [[ "${can_normalize}" == true ]]; then
+  rm -rf "${dir}/content-digest"
+  if [[ ${EUID} -eq 0 ]]; then
+    "${here}/image-digest.sh" "${vhd}" "${dir}/content-digest"
+  else
+    sudo -n "${here}/image-digest.sh" "${vhd}" "${dir}/content-digest"
+    sudo -n chown -R "$(id -u):$(id -g)" "${dir}/content-digest"
+  fi
+fi
 
 cd "${dir}"
 { sha256sum "${name}.vhd" 2>/dev/null || shasum -a 256 "${name}.vhd"; } >SHA256SUMS
