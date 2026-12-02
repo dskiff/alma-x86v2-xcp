@@ -85,11 +85,6 @@ scan report ships in the build evidence). Security updates install
 automatically through `dnf-automatic`, without rebooting. The image ships
 without an AIDE database: run `aide --init` on each VM once it is configured.
 
-The kernel's console is the VGA one that XCP-ng shows, not the serial port. On
-Xen, a serial console (`console=ttyS0`) makes current EL kernels stall for a
-long time at boot, while they bring up each secondary vCPU (see
-`http/storage.ks.pkrtpl`).
-
 ## package sources
 
 Each image installs exactly the packages its lockfile lists, `rpms/<image>.lock`:
