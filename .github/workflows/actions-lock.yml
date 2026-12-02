@@ -47,8 +47,4 @@ jobs:
       - name: gh actions-lock --verify
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          # TEMPORARY: print the lockfile entries this branch needs.
-          gh actions-lock || true
-          git diff -- .github/workflows/actions.lock
-          gh actions-lock --verify
+        run: gh actions-lock --verify
