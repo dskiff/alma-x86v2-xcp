@@ -32,8 +32,7 @@ for r in ET.parse(sys.argv[1]).iter(ns + "rule-result"):
     print(r.get("idref"), r.findtext(ns + "result"))
 PY
 test -s "${evidence}/oscap_results.txt"
-# A rule that couldn't be evaluated or remediated, such as a remediation whose
-# package isn't in the lockfile, fails the build.
+# A rule that couldn't be evaluated or remediated fails the build.
 if grep -E ' (error|unknown)$' "${evidence}/oscap_results.txt"; then
   echo "collect-evidence: CIS rules ended in error or unknown (above)" >&2
   exit 1

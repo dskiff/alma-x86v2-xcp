@@ -82,9 +82,10 @@ or a ConfigDrive (`config-2`). It doesn't probe cloud metadata services.
 
 The image is hardened with the CIS Server Level 1 profile at build time (the
 scan report ships in the build evidence). The scan uses only the SCAP content of
-the locked `scap-security-guide` package and fetches no remote content, and the
-packages its remediations install come from the lockfile too
-(`scripts/cis-scan.sh`). `oscap_results.txt` lists each rule's result. Security updates install
+the locked `scap-security-guide` package and fetches no remote content. The
+packages its remediations would install are in the kickstarts already, so they
+come from the lockfile too. `oscap_results.txt` lists each rule's result, and a
+rule that ends in `error` fails the build. Security updates install
 automatically through `dnf-automatic`, without rebooting. The image ships
 without an AIDE database: run `aide --init` on each VM once it is configured.
 
@@ -105,8 +106,9 @@ from the new lockfile installs the same packages, and pushes the lockfile to
 the PR. Merging that PR is what moves the images to newer packages. The
 workflow also runs on a PR that changes what a build installs (the templates,
 the kickstarts or the CIS scan), so a new package lands in the lockfile with
-the change that needs it. A locked build fails when a CIS remediation can't
-install its package.
+the change that needs it. Every locked build checks that it installed exactly
+its lockfile's packages, whatever installed them (`scripts/rpm-lock.py check`,
+run by `scripts/finalize.sh`).
 
 Upstream keeps old packages only for a while: AlmaLinux moves them to
 vault.almalinux.org at each point release, and EPEL drops a package's old

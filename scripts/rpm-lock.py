@@ -7,6 +7,12 @@
       rpms/<image>.lock: each repository's metadata revision and comps file
       and each RPM's path and SHA-256.
 
+  rpm-lock.py check <image> <packages.txt>
+      Check that a locked build installed exactly the packages
+      rpms/<image>.lock lists: none missing, none other, whatever installed
+      them (Anaconda, or a CIS remediation's dnf). scripts/finalize.sh runs
+      it on every locked build.
+
   rpm-lock.py fetch <image> <dir>
       Download what rpms/<image>.lock lists, check each file's SHA-256, and
       make <dir> a repository of exactly those packages (createrepo_c), which
@@ -129,10 +135,15 @@ def primary(url, data):
     return packages
 
 
-def lock(image, packages_txt):
+def installed(packages_txt):
+    """The packages in an `rpm -qa` listing, as 'name-version-release.arch'."""
     with open(packages_txt) as f:
         # gpg-pubkey "packages" are the keys rpm imported, not packages.
-        wanted = sorted({l.strip() for l in f if l.strip() and not l.startswith("gpg-pubkey-")})
+        return sorted({l.strip() for l in f if l.strip() and not l.startswith("gpg-pubkey-")})
+
+
+def lock(image, packages_txt):
+    wanted = installed(packages_txt)
     repos = read_repos(image)
     lines = [
         f"# The exact packages {image} is built from. Written by scripts/rpm-lock.py",
@@ -196,6 +207,22 @@ def read_lock(image):
     if not comps or not rpms:
         die(f"{path} has no comps or no rpm lines")
     return repos, comps, rpms
+
+
+def check_installed(image, packages_txt):
+    _, _, rpms = read_lock(image)
+    # Repositories name each file after its package's name-version-release.arch,
+    # which lock() relies on too.
+    locked = {os.path.basename(href).removesuffix(".rpm") for _, href, _ in rpms}
+    have = set(installed(packages_txt))
+    missing, extra = sorted(locked - have), sorted(have - locked)
+    for p in missing:
+        print(f"rpm-lock: locked but not installed: {p}", file=sys.stderr)
+    for p in extra:
+        print(f"rpm-lock: installed but not locked: {p}", file=sys.stderr)
+    if missing or extra:
+        die(f"{packages_txt} doesn't match rpms/{image}.lock")
+    print(f"{packages_txt}: the {len(have)} installed packages are exactly rpms/{image}.lock's")
 
 
 def cached(cache, url, digest):
@@ -274,6 +301,8 @@ def fetch(image, out):
 def main():
     if len(sys.argv) == 4 and sys.argv[1] == "lock":
         lock(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 4 and sys.argv[1] == "check":
+        check_installed(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 4 and sys.argv[1] == "fetch":
         fetch(sys.argv[2], sys.argv[3])
     else:
