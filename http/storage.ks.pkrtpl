@@ -87,7 +87,9 @@ lvcreate -y -Wy -Zy -n home -L 2048m vg0
 lvcreate -y -Wy -Zy -n auditlogs -L 512m vg0
 lvcreate -y -Wy -Zy -n logs -L 512m vg0
 lvcreate -y -Wy -Zy -n var -L 4096m vg0
-lvcreate -y -Wy -Zy -n opt -L ${opt_mib}m vg0
+# 300 MiB is the smallest XFS that mkfs.xfs 5.19 and later will make
+# (AlmaLinux 10's, and the host's for scripts/repack-xfs.sh).
+lvcreate -y -Wy -Zy -n opt -L 300m vg0
 lvcreate -y -Wy -Zy -n root -L 2048m vg0
 vgcfgbackup -f /tmp/vg0.vg vg0
 vgchange -an vg0
