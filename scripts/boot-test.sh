@@ -1,0 +1,98 @@
+#!/bin/bash
+# Boot a finished image in QEMU, as a clone would first boot, and check it
+# comes up: cloud-init runs from a NoCloud seed, every filesystem mounts, and
+# SSH lets the default user in with the seed's key.
+# Usage: boot-test.sh <image.vhd>      (needs qemu-system-x86_64, mtools,
+#                                       dosfstools, ssh; KVM if available)
+#
+# The image itself is never written: the VM runs on a throwaway overlay.
+
+set -euo pipefail
+
+if [[ $# -ne 1 || ! -f "$1" ]]; then
+  echo "Usage: $0 <image.vhd>" >&2
+  exit 2
+fi
+vhd=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+
+work=$(mktemp -d)
+qemu=""
+cleanup() {
+  if [[ -n "${qemu}" ]]; then kill "${qemu}" 2>/dev/null || true; fi
+  rm -rf "${work}"
+}
+trap cleanup EXIT
+
+ssh-keygen -q -t ed25519 -N '' -C boot-test -f "${work}/key"
+cat >"${work}/user-data" <<YAML
+#cloud-config
+ssh_authorized_keys:
+  - $(<"${work}/key.pub")
+YAML
+printf 'instance-id: boot-test\nlocal-hostname: boot-test\n' >"${work}/meta-data"
+mkfs.vfat -n CIDATA -C "${work}/seed.img" 2048 >/dev/null
+mcopy -i "${work}/seed.img" "${work}/user-data" "${work}/meta-data" ::
+
+qemu-img create -q -f qcow2 -b "${vhd}" -F vpc "${work}/overlay.qcow2"
+
+accel=tcg cpu=max
+if [[ -w /dev/kvm ]]; then accel=kvm cpu=host; fi
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+
+qemu-system-x86_64 \
+  -machine "q35,accel=${accel}" -cpu "${cpu}" \
+  -smp 2 -m 2048 \
+  -device virtio-scsi-pci,id=scsi0 \
+  -drive "file=${work}/overlay.qcow2,if=none,id=d0,format=qcow2" -device scsi-hd,drive=d0,bus=scsi0.0 \
+  -drive "file=${work}/seed.img,if=virtio,format=raw,readonly=on" \
+  -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${port}-:22" -device virtio-net-pci,netdev=n0 \
+  -serial "file:${work}/serial.log" -display none &
+qemu=$!
+
+ssh_vm() {
+  ssh -i "${work}/key" -p "${port}" -o BatchMode=yes -o ConnectTimeout=5 \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+    ansible@127.0.0.1 "$@"
+}
+
+deadline=$((SECONDS + 600))
+until ssh_vm true 2>/dev/null; do
+  if ! kill -0 "${qemu}" 2>/dev/null || ((SECONDS > deadline)); then
+    echo "ERROR: no SSH login within 10 minutes; serial console:" >&2
+    tail -100 "${work}/serial.log" >&2
+    exit 1
+  fi
+  sleep 5
+done
+echo "SSH up after ${SECONDS}s"
+
+status=0
+ssh_vm 'sudo cloud-init status --wait --long' || status=1
+state=$(ssh_vm 'systemctl is-system-running --wait' || true)
+echo "system state: ${state}"
+ssh_vm 'systemctl --failed --no-legend; findmnt -rno TARGET,SOURCE,FSTYPE,OPTIONS -t xfs,swap; swapon --show; uname -r; getenforce'
+if [[ "${state}" != running ]]; then
+  echo "ERROR: the system isn't fully running (${state})" >&2
+  status=1
+fi
+for m in / /boot /opt /var /var/log /var/log/audit /home; do
+  ssh_vm "findmnt -n ${m} >/dev/null" || {
+    echo "ERROR: ${m} isn't mounted" >&2
+    status=1
+  }
+done
+[[ "$(ssh_vm getenforce)" == Enforcing ]] || {
+  echo "ERROR: SELinux isn't enforcing" >&2
+  status=1
+}
+# Labels survived: a mislabelled file system shows up as AVC denials.
+if ssh_vm 'sudo ausearch -m avc -ts boot 2>/dev/null | grep -q denied'; then
+  echo "ERROR: SELinux denials since boot:" >&2
+  ssh_vm 'sudo ausearch -m avc -ts boot' >&2 || true
+  status=1
+fi
+ssh_vm 'sudo systemctl poweroff' 2>/dev/null || true
+wait "${qemu}" 2>/dev/null || true
+qemu=""
+if ((status != 0)); then exit 1; fi
+echo "Boot test passed"
