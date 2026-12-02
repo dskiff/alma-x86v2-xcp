@@ -74,7 +74,7 @@ if [[ "${can_normalize}" == true ]]; then
     pre_digest=$(mktemp -d)
     rmdir "${pre_digest}"
     as_root "${here}/image-digest.sh" "${raw}" "${pre_digest}"
-    as_root "${here}/repack-xfs.sh" "${raw}" "${epoch}"
+    as_root "${here}/repack-xfs.sh" "${raw}"
   fi
 elif [[ "${FINALIZE_REQUIRE_NORMALIZE:-0}" == 1 ]]; then
   echo "ERROR: normalizing needs Linux and root (or passwordless sudo)" >&2

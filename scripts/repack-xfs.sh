@@ -1,7 +1,7 @@
 #!/bin/bash
 # Rebuild every XFS filesystem of a normalized raw disk from its own files, so
 # that where XFS puts them on the disk is the same on every build.
-# Usage: sudo repack-xfs.sh <disk.raw> <epoch>
+# Usage: sudo repack-xfs.sh <disk.raw>
 #
 # The installer's XFS allocates in whatever order and from whatever CPU the
 # install's writes happened to come, so two builds with identical files have
@@ -9,22 +9,22 @@
 # sorted order (readdir order is what mkfs.xfs walks), then recreates the
 # filesystem on the same device with mkfs.xfs -p file=<tree> (xfsprogs 6.18+),
 # with the original's UUID, label, geometry and features, and with
-# SOURCE_DATE_EPOCH=<epoch> and DETERMINISTIC_SEED=1: mkfs.xfs then lays the
-# files out the same way every time, gives every inode the same generation
-# number, and sets every atime, ctime and birth time to <epoch>. mtimes,
-# modes, owners, xattrs (SELinux labels), hard links and holes are kept.
+# DETERMINISTIC_SEED=1 and SOURCE_DATE_EPOCH set to the root directory's
+# mtime: mkfs.xfs then lays the files out the same way every time, gives
+# every inode the same generation number, and sets every atime, ctime and
+# birth time (and the root's mtime) to that time. Other mtimes, modes,
+# owners, xattrs (SELinux labels), hard links and holes are kept.
 #
 # finalize.sh checks that the content digest (scripts/image-digest.sh) is
 # the same before and after, i.e. that this changed nothing a VM would see.
 
 set -euo pipefail
 
-if [[ $# -ne 2 || ! -f "$1" || ! "$2" =~ ^[1-9][0-9]+$ ]]; then
-  echo "Usage: $0 <disk.raw> <epoch>" >&2
+if [[ $# -ne 1 || ! -f "$1" ]]; then
+  echo "Usage: $0 <disk.raw>" >&2
   exit 2
 fi
 raw=$1
-epoch=$2
 
 version=$(mkfs.xfs -V | sed -nE 's/^mkfs\.xfs version ([0-9]+)\.([0-9]+).*/\1 \2/p')
 read -r major minor <<<"${version}"
@@ -66,7 +66,7 @@ info_value() { # <xfs_info output> <key>
 }
 
 repack() { # <name> <device>
-  local name=$1 dev=$2 info uuid label agcount isize logblocks k
+  local name=$1 dev=$2 info uuid label agcount isize logblocks k sde
   local -A f=()
   info=$(xfs_info "${dev}")
   for k in crc finobt sparse rmapbt reflink bigtime inobtcount nrext64 exchange metadir ftype parent; do
@@ -88,6 +88,14 @@ repack() { # <name> <device>
   # also in trusted.SGI_ACL_*, which XFS reads it from; mkfs.xfs 6.18 would
   # copy system.posix_acl_* as a user.* xattr).
   mount -o ro,norecovery,nouuid "${dev}" "${mnt}"
+  # mkfs.xfs gives the root directory SOURCE_DATE_EPOCH as its mtime, so that
+  # is the root's own mtime (normalize.sh clamped it to <epoch> or earlier).
+  sde=$(stat -c %.9Y "${mnt}")
+  if [[ ! "${sde}" =~ ^([1-9][0-9]*)\.0{9}$ ]]; then
+    echo "ERROR: ${name}'s root directory mtime ${sde} isn't a whole second" >&2
+    exit 1
+  fi
+  sde=${BASH_REMATCH[1]}
   mount -t tmpfs -o mode=0755,size=90% tmpfs "${tree}"
   tar --sort=name --sparse --numeric-owner --xattrs --xattrs-include='*' --xattrs-exclude='system.*' \
     -C "${mnt}" -cf - . |
@@ -109,7 +117,7 @@ repack() { # <name> <device>
   # 64 MiB) unless it runs under fstests; AlmaLinux 9's /opt is 128 MiB (its
   # mkfs.xfs made it). QA_CHECK_FS is how fstests tells mkfs.xfs it is there;
   # it lifts only those minimums, so the filesystem keeps its geometry.
-  SOURCE_DATE_EPOCH=${epoch} DETERMINISTIC_SEED=1 QA_CHECK_FS=xfs mkfs.xfs "${args[@]}" "${dev}"
+  SOURCE_DATE_EPOCH=${sde} DETERMINISTIC_SEED=1 QA_CHECK_FS=xfs mkfs.xfs "${args[@]}" "${dev}"
   umount "${tree}"
   echo "Repacked ${name}"
 }
