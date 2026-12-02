@@ -83,9 +83,11 @@ def main() -> None:
         if lvm_crc(text) != tcrc:
             sys.exit("metadata text checksum mismatch")
 
-        old = re.findall(rb'^(creation_host = "[^"]*"|creation_time = \d+)', text, re.M)
-        new = re.sub(rb'^creation_host = "[^"]*"', b'creation_host = "localhost"', text, flags=re.M)
-        new = re.sub(rb"^creation_time = \d+", b"creation_time = " + epoch.encode(), new, flags=re.M)
+        # creation_time carries a comment with the time in words, in the
+        # host's time zone; the new line has none.
+        old = re.findall(rb"^creation_(?:host|time) = [^\n]*", text, re.M)
+        new = re.sub(rb'^creation_host = "[^"\n]*"[^\n]*', b'creation_host = "localhost"', text, flags=re.M)
+        new = re.sub(rb"^creation_time = \d+[^\n]*", b"creation_time = " + epoch.encode(), new, flags=re.M)
         new_off = MDA_HEADER_SIZE
 
         out = bytearray(mda_size)
