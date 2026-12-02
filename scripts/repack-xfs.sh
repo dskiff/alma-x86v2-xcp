@@ -1,7 +1,7 @@
 #!/bin/bash
 # Rebuild every XFS filesystem of a normalized raw disk from its own files, so
 # that where XFS puts them on the disk is the same on every build.
-# Usage: sudo repack-xfs.sh <disk.raw>
+# Usage: sudo repack-xfs.sh <disk.raw> <epoch>
 #
 # The installer's XFS allocates in whatever order and from whatever CPU the
 # install's writes happened to come, so two builds with identical files have
@@ -15,16 +15,21 @@
 # birth time (and the root's mtime) to that time. Other mtimes, modes,
 # owners, xattrs (SELinux labels), hard links and holes are kept.
 #
+# Last, it rewrites the LVM metadata area with fixed commit stamps
+# (scripts/lvm-metadata.py <epoch>): the only other bytes that differ.
+#
 # finalize.sh checks that the content digest (scripts/image-digest.sh) is
 # the same before and after, i.e. that this changed nothing a VM would see.
 
 set -euo pipefail
 
-if [[ $# -ne 1 || ! -f "$1" ]]; then
-  echo "Usage: $0 <disk.raw>" >&2
+if [[ $# -ne 2 || ! -f "$1" || ! "$2" =~ ^[1-9][0-9]+$ ]]; then
+  echo "Usage: $0 <disk.raw> <epoch>" >&2
   exit 2
 fi
 raw=$1
+epoch=$2
+here=$(cd "$(dirname "$0")" && pwd)
 
 version=$(mkfs.xfs -V | sed -nE 's/^mkfs\.xfs version ([0-9]+)\.([0-9]+).*/\1 \2/p')
 read -r major minor <<<"${version}"
@@ -122,3 +127,7 @@ repack boot "${loop}p2"
 for lv in root opt var logs auditlogs home; do
   repack "${lv}" "/dev/vg0/${lv}"
 done
+
+vgchange --devices "${loop}p3" -an vg0 >/dev/null
+udevadm settle
+python3 "${here}/lvm-metadata.py" "${loop}p3" "${epoch}"

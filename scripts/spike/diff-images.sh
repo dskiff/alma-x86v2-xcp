@@ -3,7 +3,7 @@
 # volume, how many 4 KiB blocks differ, and for XFS which structure owns
 # them (xfs_db blockuse), with the first differing block in hex.
 # Usage: sudo diff-images.sh <a.vhd> <b.vhd>
-set -euo pipefail
+set -eu
 work=$(mktemp -d)
 export LVM_SUPPRESS_FD_WARNINGS=1
 qemu-img convert -O raw "$1" "${work}/a.raw"
