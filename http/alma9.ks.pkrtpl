@@ -178,6 +178,13 @@ system_info:
     sudo: ["ALL=(ALL) NOPASSWD:ALL"]
 EOF
 
+# Trust AlmaLinux's signing key in the rpmdb now. Anaconda installs without
+# importing it, and CIS's ensure_almalinux_gpgkey_installed remediation fails
+# to import it on AlmaLinux 10. (Before the kickstarts installed the CIS
+# remediations' packages, dnf imported it while installing one of them.)
+rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-AlmaLinux-9
+rpm -q gpg-pubkey
+
 # Install security updates automatically (dnf-automatic.timer is enabled above).
 # It never reboots: new kernels take effect at the next planned reboot.
 sed -i -E 's/^upgrade_type\s*=.*/upgrade_type = security/; s/^apply_updates\s*=.*/apply_updates = yes/' /etc/dnf/automatic.conf
