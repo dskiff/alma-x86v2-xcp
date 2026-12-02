@@ -81,6 +81,11 @@ for m in / /boot /opt /var /var/log /var/log/audit /home; do
     status=1
   }
 done
+# The image ships an empty resolv.conf; NetworkManager writes the clone's.
+if ! ssh_vm 'cat /etc/resolv.conf; getent ahosts repo.almalinux.org | head -1'; then
+  echo "ERROR: DNS doesn't resolve" >&2
+  status=1
+fi
 [[ "$(ssh_vm getenforce)" == Enforcing ]] || {
   echo "ERROR: SELinux isn't enforcing" >&2
   status=1

@@ -99,7 +99,8 @@ for entry in "${devices[@]}"; do
   name=${entry%%:*}
   dev=${entry#*:}
   # -p: probe the device itself rather than read blkid's cache.
-  printf '%s: %s\n' "${name}" "$(blkid -p -o export "${dev}" 2>/dev/null | grep -v '^DEVNAME=' | sort | tr '\n' ' ')"
+  # DEVNAME and PART_ENTRY_DISK name the host's loop device, not the image.
+  printf '%s: %s\n' "${name}" "$(blkid -p -o export "${dev}" 2>/dev/null | grep -Ev '^(DEVNAME|PART_ENTRY_DISK)=' | sort | tr '\n' ' ')"
 done >"${out}/layout/blkid.txt"
 
 {
