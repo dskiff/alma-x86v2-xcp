@@ -82,9 +82,11 @@ or a ConfigDrive (`config-2`). It doesn't probe cloud metadata services.
 
 The image is hardened with the CIS Server Level 1 profile at build time (the
 scan report ships in the build evidence). The scan uses only the SCAP content of
-the locked `scap-security-guide` package and fetches no remote content, and the
-packages its remediations install come from the lockfile too
-(`scripts/cis-scan.sh`). `oscap_results.txt` lists each rule's result, and a
+the locked `scap-security-guide` package and fetches no remote content. The
+packages its remediations would install are in the kickstarts already, so they
+come from the lockfile too. The profile leaves out one rule,
+`service_systemd-journal-upload_enabled`: journal upload needs a log server,
+which each VM's own configuration has to name (`scripts/cis-scan.sh`). `oscap_results.txt` lists each rule's result, and a
 rule that ends in `error` fails the build. Security updates install
 automatically through `dnf-automatic`, without rebooting. The image ships
 without an AIDE database: run `aide --init` on each VM once it is configured.

@@ -102,7 +102,6 @@ YAML
     execute_command = "{{ .Vars }} sudo -E bash '{{ .Path }}'"
     environment_vars = [
       "DATASTREAM=/usr/share/xml/scap/ssg/content/ssg-almalinux10-ds.xml",
-      "RPM_REPO_URL=${var.rpm_repo_url != "" ? "${var.rpm_repo_url}/alma10/" : ""}",
     ]
     script = "${path.root}/scripts/cis-scan.sh"
   }
