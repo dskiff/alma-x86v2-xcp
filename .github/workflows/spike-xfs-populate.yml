@@ -1,0 +1,37 @@
+name: Spike (XFS populate)
+
+# Exploration only, not for main: does mkfs.xfs -p file=<dir> rebuild a
+# filesystem bit-identically? See scripts/spike/xfs-populate.sh.
+
+on:
+  push:
+    branches: [claude/project-thread-9mt5uv]
+    paths:
+      - ".github/workflows/spike-xfs-populate.yml"
+      - "scripts/spike/**"
+
+permissions: {}
+
+jobs:
+  populate:
+    name: Populate (${{ matrix.run }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [a, b]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install tools
+        run: sudo apt-get update -q && sudo apt-get install -yq xfsprogs attr acl
+      - name: Spike
+        run: sudo scripts/spike/xfs-populate.sh "${RUNNER_TEMP}/spike" 2>&1 | tee "${RUNNER_TEMP}/spike.log"
+      - name: Digests to summary
+        if: always()
+        run: grep -A3 '== image digests' "${RUNNER_TEMP}/spike.log" >> "$GITHUB_STEP_SUMMARY" || true
