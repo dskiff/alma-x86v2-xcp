@@ -1,20 +1,25 @@
 #!/bin/bash
 # Record everything about one finished build that a second build could differ
 # in, so scripts/repro/compare.py can diff two of them.
-# Usage: sudo snapshot.sh <build dir> <out dir>
+# Usage: [sudo] snapshot.sh [--content-only] <build dir> <out dir>
 #
 # <build dir> is a Packer output directory (output/alma_<N>_<id>/), with the
-# qcow2 disk, the .vhd, SHA256SUMS and the downloaded build evidence. The
-# snapshot is of the .vhd: the release asset, after scripts/finalize.sh.
-# <out dir> gets:
-#   files.sha256    digests of the build directory's files (disk, vhd, evidence)
-#   evidence/       a copy of the build evidence
-#   sfdisk.txt      the partition table
-#   blkid.txt       filesystem and LVM UUIDs and labels
-#   lvm.txt         PV, VG and LV metadata
+# .vhd, SHA256SUMS, the build evidence and the content digest
+# (content-digest/, written by scripts/finalize.sh). The snapshot is of the
+# .vhd: the release asset, after scripts/finalize.sh. <out dir> gets:
+#   files.sha256    digests of the build directory's files (vhd, evidence)
+#   evidence/       a copy of the build evidence, without the CIS scan's
+#                   full reports (tens of MB; oscap_results.txt has each
+#                   rule's result)
+#   digest/         the content digest: its layout files and a manifest of
+#                   every filesystem (see scripts/image-digest.sh)
+# and, unless --content-only:
 #   blocks/<dev>    a digest of every 4 KiB block of each partition and LV
-#   manifest/<fs>   one JSON line per path in each filesystem (see manifest.py)
 #   tree/<fs>/      a copy of each filesystem, for diffing file contents
+#
+# --content-only needs no root, and its snapshot is a few tens of MB: CI
+# uploads it from each build's runner. The full snapshot is for chasing the
+# bytes that still differ between two VHDs, on one machine.
 #
 # The disk is converted to a raw sparse file and attached with losetup, which
 # every runner kernel has (nbd may not be). The copy is throwaway, so nothing
@@ -22,8 +27,13 @@
 
 set -euo pipefail
 
+full=true
+if [[ "${1:-}" == --content-only ]]; then
+  full=false
+  shift
+fi
 if [[ $# -ne 2 || ! -d "$1" ]]; then
-  echo "Usage: $0 <build dir> <out dir>" >&2
+  echo "Usage: $0 [--content-only] <build dir> <out dir>" >&2
   exit 2
 fi
 build_dir=$(cd "$1" && pwd)
@@ -38,9 +48,30 @@ if [[ ${#disks[@]} -ne 1 ]]; then
 fi
 disk=${disks[0]}
 
-mkdir -p "${out}"/{blocks,manifest,tree}
+mkdir -p "${out}"
 out=$(cd "${out}" && pwd)
 
+(cd "${build_dir}" && find . -type f \( -name '*.vhd' -o -name SHA256SUMS -o -path './build-evidence/*' \) -print0 \
+  | LC_ALL=C sort -z | xargs -0 sha256sum) >"${out}/files.sha256"
+if [[ -d "${build_dir}/build-evidence" ]]; then
+  rm -rf "${out}/evidence"
+  cp -a "${build_dir}/build-evidence" "${out}/evidence"
+  rm -f "${out}/evidence/oscap_arf.xml" "${out}/evidence/oscap_report.html"
+fi
+if [[ -f "${build_dir}/content-digest/DIGEST" ]]; then
+  rm -rf "${out}/digest"
+  cp -a "${build_dir}/content-digest" "${out}/digest"
+else
+  rm -rf "${out}/digest"
+  "${here}/../image-digest.sh" "${disk}" "${out}/digest"
+fi
+
+if [[ "${full}" == false ]]; then
+  echo "Snapshot of ${build_dir} written to ${out}"
+  exit 0
+fi
+
+mkdir -p "${out}"/{blocks,tree}
 work=$(mktemp -d)
 loop=""
 mnt="${work}/mnt"
@@ -56,25 +87,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
-(cd "${build_dir}" && find . -type f -print0 | sort -z | xargs -0 sha256sum) >"${out}/files.sha256"
-if [[ -d "${build_dir}/build-evidence" ]]; then
-  cp -a "${build_dir}/build-evidence" "${out}/evidence"
-fi
-
 qemu-img convert -O raw "${disk}" "${work}/disk.raw"
+exec 9>/run/lock/alma-x86v2-xcp-normalize.lock
+flock 9
+export LVM_SUPPRESS_FD_WARNINGS=1
 loop=$(losetup --find --show --partscan "${work}/disk.raw")
 udevadm settle
-
-sfdisk -d "${loop}" | sed "s|${loop}|DISK|g" >"${out}/sfdisk.txt"
 # The PV is the third partition (biosboot, /boot, pv.01 in the kickstarts).
 # --devices: Ubuntu's LVM only scans devices in its devices file otherwise.
 vgchange --devices "${loop}p3" -ay vg0 >/dev/null
 udevadm settle
-{
-  pvs --devices "${loop}p3" -o pv_name,pv_uuid,pv_size,pe_start --noheadings
-  vgs --devices "${loop}p3" -o vg_name,vg_uuid,vg_extent_size,vg_seqno --noheadings
-  lvs --devices "${loop}p3" -o lv_name,lv_uuid,seg_start_pe,seg_size_pe,devices,lv_time --noheadings
-} | sed "s|${loop}|DISK|g" >"${out}/lvm.txt"
 
 # name:device for every partition and LV, in a fixed order.
 devices=(
@@ -90,31 +112,30 @@ devices=(
   "lv-swap:/dev/vg0/swap"
 )
 
-: >"${out}/blkid.txt"
 for entry in "${devices[@]}"; do
   name=${entry%%:*}
   dev=${entry#*:}
-  echo "${name}: $(blkid -p -o export "${dev}" 2>/dev/null | grep -v '^DEVNAME=' | tr '\n' ' ')" >>"${out}/blkid.txt"
   # The whole disk's blocks, too, are in p3-pv; the LVs are listed separately
   # so a difference can be put down to a filesystem.
   python3 "${here}/blocks.py" "${dev}" >"${out}/blocks/${name}"
 done
 python3 "${here}/blocks.py" "${loop}" >"${out}/blocks/disk"
 
+# tree/<fs> is named as digest/manifest/<fs> is.
 for entry in "${devices[@]}"; do
   name=${entry%%:*}
   dev=${entry#*:}
   case "${name}" in
-    p2-boot | lv-*) ;;
+    p2-boot) fs=boot ;;
+    lv-swap) continue ;;
+    lv-*) fs=${name#lv-} ;;
     *) continue ;;
   esac
-  [[ "${name}" == lv-swap ]] && continue
   # norecovery: never replay the log, which would write. nouuid: don't care
   # whether another filesystem with this UUID was mounted before.
   mount -o ro,norecovery,nouuid "${dev}" "${mnt}"
-  python3 "${here}/manifest.py" "${mnt}" >"${out}/manifest/${name}"
-  mkdir -p "${out}/tree/${name}"
-  rsync -aH --numeric-ids "${mnt}/" "${out}/tree/${name}/"
+  mkdir -p "${out}/tree/${fs}"
+  rsync -aH --numeric-ids "${mnt}/" "${out}/tree/${fs}/"
   umount "${mnt}"
 done
 

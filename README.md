@@ -147,8 +147,30 @@ image. The disk, filesystem and LVM IDs are fixed (`http/storage.ks.pkrtpl`),
 `scripts/finalize.sh` removes what the VM writes while shutting down and sets
 every timestamp newer than the newest package's build time to that time. The
 packages come from the lockfiles (see [package sources](#package-sources)). That
-last step needs Linux and root, so local macOS builds skip it. The
-Reproducibility workflow builds each image twice and reports any difference.
+last step needs Linux and root, so local macOS builds skip it.
+
+Each normalized build also writes the image's content digest,
+`content-digest/DIGEST` (`scripts/image-digest.sh`): one SHA-256 over the
+partition table, the disk and LVM IDs, the boot sectors, swap, and every path in
+every filesystem with its content, owner, mode, SELinux label and mtime. It
+leaves out where XFS put each file on the disk, which differs from build to
+build, so two builds of the same commit have the same digest but not the same
+VHD bytes. Releases publish it as `<image>-<version>-<release>.content-digest`,
+and the manifests it is computed from are in the evidence tarball. To check a
+released image (Linux, root):
+
+```bash
+zstd -d alma9-9.9-v0.20261207.0.vhd.zst
+sudo scripts/image-digest.sh alma9-9.9-v0.20261207.0.vhd /tmp/digest
+cat /tmp/digest/DIGEST alma9-9.9-v0.20261207.0.content-digest
+```
+
+The Reproducibility workflow builds each image twice, on two runners, and
+fails when the two content digests differ; its report lists every differing
+path. Only KVM builds on GitHub's runners are checked.
+`scripts/repro/snapshot.sh` (without `--content-only`) and
+`scripts/repro/compare.py` also compare two builds block by block on one
+machine, for chasing the VHD bytes that still differ.
 
 ## repository layout
 
@@ -160,6 +182,8 @@ Reproducibility workflow builds each image twice and reports any difference.
 | `rpms/` | Each image's package repositories and lockfile; `scripts/rpm-lock.py` writes and fetches the lockfiles |
 | `scripts/check-*.sh` | Checks that run inside the build VM and fail the build |
 | `scripts/collect-evidence.sh`, `scripts/seal.sh` | Gather build records, then strip per-VM state before shutdown |
+| `scripts/finalize.sh`, `scripts/normalize.sh`, `scripts/image-digest.sh` | Turn the build's disk into the VHD, normalize it, and compute its content digest |
+| `scripts/repro/` | Snapshot and compare two builds, for the Reproducibility workflow |
 | `scripts/release-*.sh` | Release planning, versioning, drafting and notes, run by `release.yml` |
 | `verify-iso.sh`, `keys/` | Check each template's ISO checksum against AlmaLinux's signed `CHECKSUM` |
 

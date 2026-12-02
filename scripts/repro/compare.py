@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Report every difference between two snapshots of the same image's build.
 
-Usage: compare.py <snapshot A> <snapshot B>
+Usage: compare.py [--check] <snapshot A> <snapshot B>
 
-The snapshots are scripts/repro/snapshot.sh's output directories. The report
-(Markdown) goes to stdout. It exits 0 whatever it finds: for now this is a
-measurement, not a check.
+The snapshots are scripts/repro/snapshot.sh's output directories, full or
+--content-only. The report (Markdown) goes to stdout. With --check, it exits
+1 when the two builds' content digests (scripts/image-digest.sh) differ, and
+0 when they match; without, it always exits 0. Differences outside the
+content digest, such as the VHD's own bytes, are reported either way.
 """
 
 import difflib
@@ -18,6 +20,15 @@ import tempfile
 from collections import Counter
 
 TEXT_LIMIT = 256 * 1024
+# Build output that differs between any two builds, and isn't image content.
+EXPECTED = {
+    "build_info.yaml": "the build's time",
+    "anaconda-post.log": "the build's throwaway SSH key",
+    "oscap_arf.xml": "the scan's times",
+    "oscap_report.html": "the scan's times",
+    "<build>.vhd": "XFS allocates differently on each build",
+    "SHA256SUMS": "the .vhd's digest",
+}
 DIFF_LINES = 60
 MTIME_EXAMPLES = 40
 
@@ -71,13 +82,18 @@ def big_diff(a: str, b: str, name: str, limit: int) -> None:
     print("```")
 
 
+def expected(name: str) -> str:
+    why = EXPECTED.get(os.path.basename(name))
+    return f" (expected: {why})" if why else ""
+
+
 def small_files(a_dir: str, b_dir: str, names: list[str]) -> None:
     for name in names:
         a, b = read(os.path.join(a_dir, name)), read(os.path.join(b_dir, name))
         if a == b:
             print(f"- `{name}`: identical")
         else:
-            print(f"- `{name}`: **differs**")
+            print(f"- `{name}`: **differs**{expected(name)}")
             text_diff(a, b, name)
 
 
@@ -129,8 +145,8 @@ def top(path: str, depth: int = 2) -> str:
 
 
 def filesystem(a_dir: str, b_dir: str, fs: str) -> None:
-    a = load_manifest(os.path.join(a_dir, "manifest", fs))
-    b = load_manifest(os.path.join(b_dir, "manifest", fs))
+    a = load_manifest(os.path.join(a_dir, "digest", "manifest", fs))
+    b = load_manifest(os.path.join(b_dir, "digest", "manifest", fs))
     only_a = sorted(set(a) - set(b))
     only_b = sorted(set(b) - set(a))
     changed = []
@@ -175,7 +191,9 @@ def filesystem(a_dir: str, b_dir: str, fs: str) -> None:
         if "sha256" in fields:
             fa = os.path.join(a_dir, "tree", fs, path)
             fb = os.path.join(b_dir, "tree", fs, path)
-            if is_text(fa) and is_text(fb):
+            if not (os.path.exists(fa) and os.path.exists(fb)):
+                print("  (no copy of the filesystems in these snapshots; no diff shown)")
+            elif is_text(fa) and is_text(fb):
                 text_diff(read(fa), read(fb), f"{fs}/{path}", limit=30)
             else:
                 print("  (binary or large; no diff shown)")
@@ -190,12 +208,42 @@ def filesystem(a_dir: str, b_dir: str, fs: str) -> None:
             print(f"- `{p}`: {a[p]['mtime'] / 1e9:.3f} vs {b[p]['mtime'] / 1e9:.3f}")
 
 
+def digests(a_dir: str, b_dir: str) -> bool:
+    """Report the content digests; return whether they match."""
+    a = read(os.path.join(a_dir, "digest", "DIGEST")).strip()
+    b = read(os.path.join(b_dir, "digest", "DIGEST")).strip()
+    same = bool(a) and a == b
+    print(f"- A: `{a or 'missing'}`")
+    print(f"- B: `{b or 'missing'}`")
+    if same:
+        print("\n**Identical.** Both builds produced the same image content.")
+        return True
+    print("\n**The content digests differ.** Differing parts:\n")
+
+    def sums(d: str) -> dict:
+        lines = read(os.path.join(d, "digest", "SHA256SUMS")).splitlines()
+        return {name: h for h, name in (l.split(maxsplit=1) for l in lines if l.strip())}
+
+    sa, sb = sums(a_dir), sums(b_dir)
+    for name in sorted(set(sa) | set(sb)):
+        if sa.get(name) != sb.get(name):
+            print(f"- `{name}`")
+    return False
+
+
 def main() -> None:
-    if len(sys.argv) != 3:
-        sys.exit("Usage: compare.py <snapshot A> <snapshot B>")
-    a_dir, b_dir = sys.argv[1:]
+    args = sys.argv[1:]
+    check = bool(args) and args[0] == "--check"
+    if check:
+        args = args[1:]
+    if len(args) != 2:
+        sys.exit("Usage: compare.py [--check] <snapshot A> <snapshot B>")
+    a_dir, b_dir = args
 
     print("# Reproducibility report")
+
+    section("Content digest")
+    same = digests(a_dir, b_dir)
 
     section("Build output files")
     fa = dict(reversed(l.split(maxsplit=1)) for l in read(os.path.join(a_dir, "files.sha256")).splitlines())
@@ -214,13 +262,17 @@ def main() -> None:
     print("| file | identical |")
     print("|---|---|")
     for name in sorted(set(fa) | set(fb)):
-        print(f"| `{name}` | {'yes' if fa.get(name) == fb.get(name) else '**no**'} |")
+        same_file = fa.get(name) == fb.get(name)
+        print(f"| `{name}` | {'yes' if same_file else '**no**' + expected(name)} |")
 
     section("Disk layout")
-    small_files(a_dir, b_dir, ["sfdisk.txt", "blkid.txt", "lvm.txt"])
+    layout = os.path.join("digest", "layout")
+    small_files(os.path.join(a_dir, layout), os.path.join(b_dir, layout),
+                ["partitions.txt", "blkid.txt", "lvm.txt", "raw.sha256"])
 
-    section("Block-level differences (4 KiB blocks)")
-    blocks(a_dir, b_dir)
+    if os.path.isdir(os.path.join(a_dir, "blocks")) and os.path.isdir(os.path.join(b_dir, "blocks")):
+        section("Block-level differences (4 KiB blocks)")
+        blocks(a_dir, b_dir)
 
     section("Build evidence")
     ev_a = os.path.join(a_dir, "evidence")
@@ -232,15 +284,22 @@ def main() -> None:
             if a == b:
                 print(f"- `{n}`: identical")
                 continue
-            print(f"- `{n}`: **differs**")
+            print(f"- `{n}`: **differs**{expected(n)}")
             # One tag per line, so a diff shows which elements differ. These
             # files are tens of MB, too large for difflib.
             big_diff(a, b, n, limit=150)
 
     section("Filesystems")
-    fss = sorted(set(os.listdir(os.path.join(a_dir, "manifest"))) | set(os.listdir(os.path.join(b_dir, "manifest"))))
-    for fs in fss:
+
+    def listdir(d: str) -> set:
+        return set(os.listdir(d)) if os.path.isdir(d) else set()
+
+    manifests = os.path.join("digest", "manifest")
+    for fs in sorted(listdir(os.path.join(a_dir, manifests)) | listdir(os.path.join(b_dir, manifests))):
         filesystem(a_dir, b_dir, fs)
+
+    if check and not same:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
