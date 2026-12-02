@@ -10,38 +10,43 @@
 # vendor's security advisory OVAL feed, which changes daily): no rule of this
 # profile reads them.
 #
-# Some remediations install packages with dnf (AIDE, systemd-journal-remote).
-# In a locked build they must come from the locked repository too, so for the
-# scan the image's own repositories are set aside and dnf sees only that one.
+# Some remediations install packages with dnf (AIDE, systemd-journal-remote,
+# sequoia-sq). In a locked build they must come from the locked repository too,
+# so for the scan dnf reads its repositories from a directory of its own that
+# holds only that one. The image's repository files stay where they are, so the
+# rules that check them (gpgcheck) see and fix the files the image ships.
 set -euxo pipefail
 
 : "${DATASTREAM:?}"
 install -d -m 0755 /tmp/build-evidence
 
 if [[ -n "${RPM_REPO_URL:-}" ]]; then
-  # On the same filesystem, so that moving them back restores the same files.
-  aside=/etc/cis-scan-repos
-  install -d -m 0700 "${aside}"
-  mv /etc/yum.repos.d/*.repo "${aside}/"
+  reposdir=/etc/cis-scan-repos.d
+  install -d -m 0755 "${reposdir}"
   restore() {
-    rm -f /etc/yum.repos.d/locked.repo
+    sed -i "\\#^reposdir=${reposdir}\$#d" /etc/dnf/dnf.conf
+    rm -rf "${reposdir}"
     # dnf clean leaves the cache directory of a repository that is no longer
     # configured, and its name derives from the URL, whose port changes.
     rm -rf /var/cache/dnf/locked-*
-    mv "${aside}"/*.repo /etc/yum.repos.d/
-    rmdir "${aside}"
     dnf clean all
   }
   trap restore EXIT
-  # The same keys the image's own repositories check packages against.
-  keys=$(find /etc/pki/rpm-gpg -maxdepth 1 -type f -printf 'file://%p\n' | sort | paste -sd ' ')
-  cat >/etc/yum.repos.d/locked.repo <<REPO
+  # Only the key the image's BaseOS repository checks packages against, as an
+  # unlocked build's dnf would import it. dnf imports every key a repository
+  # lists the first time a package needs one, and the other keys in
+  # /etc/pki/rpm-gpg (EPEL's) would end up in the rpmdb too.
+  gpgkey=$(sed -n '/^gpgkey\s*=\s*/{s///p;q}' /etc/yum.repos.d/almalinux-baseos.repo)
+  [[ -n "${gpgkey}" ]]
+  cat >"${reposdir}/locked.repo" <<REPO
 [locked]
 name=Locked packages for this build
 baseurl=${RPM_REPO_URL}
 gpgcheck=1
-gpgkey=${keys}
+gpgkey=${gpgkey}
 REPO
+  sed -i "/^\[main\]\$/a reposdir=${reposdir}" /etc/dnf/dnf.conf
+  grep -qx "reposdir=${reposdir}" /etc/dnf/dnf.conf
   dnf clean all
 fi
 

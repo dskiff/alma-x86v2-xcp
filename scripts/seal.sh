@@ -31,9 +31,16 @@ cloud-init clean --logs --seed
 rm -f /var/lib/aide/aide.db.gz /var/lib/aide/aide.db.new.gz
 # Kickstart copies and installer logs.
 rm -rf /root/anaconda-ks.cfg /root/original-ks.cfg /root/anaconda-post.log /var/log/anaconda
+# dnf-makecache.timer fires ten minutes or so after boot, so whether it ran
+# before this point depends on the build's timing. Stop it, and remove the
+# per-repository directories that it, or dnf's runs during the build, left.
+systemctl stop dnf-makecache.timer dnf-makecache.service
 dnf clean all
-# dnf's transaction history and its countme markers record when the build ran.
-rm -f /var/lib/dnf/history.sqlite* /var/lib/dnf/repos/*/countme
+find /var/cache/dnf -mindepth 1 -delete
+# dnf's transaction history and its per-repository countme markers record when
+# the build ran.
+rm -f /var/lib/dnf/history.sqlite*
+if [[ -d /var/lib/dnf/repos ]]; then find /var/lib/dnf/repos -mindepth 1 -delete; fi
 journalctl --rotate
 journalctl --vacuum-time=1s
 find /var/log -type f -not -path '/var/log/journal/*' -exec truncate -s 0 {} +

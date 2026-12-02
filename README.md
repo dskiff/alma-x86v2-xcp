@@ -102,7 +102,11 @@ lock workflow (`.github/workflows/rpm-lock.yml`) builds each image from the
 floating repositories (`RPM_LOCK=0 ./build.sh`), writes the packages it
 installed into the lockfile (`scripts/rpm-lock.py lock`), checks that a build
 from the new lockfile installs the same packages, and pushes the lockfile to
-the PR. Merging that PR is what moves the images to newer packages.
+the PR. Merging that PR is what moves the images to newer packages. The
+workflow also runs on a PR that changes what a build installs (the templates,
+the kickstarts or the CIS scan), so a new package lands in the lockfile with
+the change that needs it. A locked build fails when a CIS remediation can't
+install its package.
 
 Upstream keeps old packages only for a while: AlmaLinux moves them to
 vault.almalinux.org at each point release, and EPEL drops a package's old

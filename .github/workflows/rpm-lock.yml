@@ -14,9 +14,14 @@ name: RPM lock
 
 on:
   pull_request:
+    # Also whatever decides which packages a build installs: the kickstarts'
+    # package lists, and the CIS remediations, which install packages too.
     paths:
       - ".github/workflows/rpm-lock.yml"
+      - "*.pkr.hcl"
+      - "http/**"
       - "rpms/**"
+      - "scripts/cis-scan.sh"
       - "scripts/rpm-lock.py"
   workflow_dispatch:
 
