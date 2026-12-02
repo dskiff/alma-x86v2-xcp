@@ -58,13 +58,6 @@ scap-security-guide
 aide
 audit
 policycoreutils
-# Packages the CIS remediations would otherwise install with dnf during
-# the scan, from the image's floating repositories rather than the
-# lockfile. scripts/finalize.sh fails a locked build that installed any
-# package the lockfile doesn't list.
-systemd-journal-remote
-# The CIS key rule's remediation installs it (AlmaLinux 10).
-sequoia-sq
 
 # No kdump: it builds an initramfs of its own at every boot.
 -kexec-tools
