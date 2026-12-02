@@ -75,6 +75,8 @@ normalize_fs() {
   fi
   case "${name}" in
     root)
+      # SPIKE: show the LVM devices file, which differs between runners.
+      sed 's/^/system.devices| /' "${mnt}/etc/lvm/devices/system.devices" || true
       # NetworkManager's copy of the build VM's DNS settings, which name the
       # build host's search domains. A clone's NetworkManager writes its own.
       if [[ -f "${mnt}/etc/resolv.conf" && ! -L "${mnt}/etc/resolv.conf" ]]; then
