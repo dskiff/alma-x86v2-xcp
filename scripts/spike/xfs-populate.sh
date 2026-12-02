@@ -16,6 +16,19 @@ uname -r
 mkfs.xfs -V
 xfs_db -V || true
 
+echo "== small filesystems: which environment lifts the 300 MB minimum?"
+strings "$(command -v mkfs.xfs)" | grep -E '^[A-Z][A-Z0-9_]{3,}$' | sort -u | tr '\n' ' '; echo
+truncate -s 128m small.img
+for var in none QA_CHECK_FS=xfs TEST_DIR=/tmp TEST_DEV=/dev/null TEST_DIR=/tmp,TEST_DEV=/dev/null; do
+  env_args=()
+  if [[ ${var} != none ]]; then IFS=, read -ra env_args <<<"${var}"; fi
+  if env "${env_args[@]}" mkfs.xfs -q -f small.img >/dev/null 2>&1; then
+    echo "${var}: mkfs.xfs made a 128 MiB filesystem"
+  else
+    echo "${var}: refused"
+  fi
+done
+
 epoch=1700000000
 size=512m
 
