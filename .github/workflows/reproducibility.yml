@@ -1,12 +1,11 @@
 name: Reproducibility
 
 # Builds each image twice, on two runners, from the same commit, and fails
-# when the two builds' content digests differ (scripts/image-digest.sh): the
-# partition table, disk IDs, boot sectors, and every path in every filesystem
-# with its content, metadata and mtime. The report lists each difference,
-# down to the path. The VHDs' own bytes still differ, since XFS allocates
-# differently on each build; the report shows that too, but it doesn't fail
-# the check. See scripts/repro/.
+# when the two VHDs aren't byte for byte identical, or when their content
+# digests differ (scripts/image-digest.sh): the partition table, disk IDs,
+# boot sectors, and every path in every filesystem with its content, metadata
+# and mtime. The report lists each difference, down to the path. One build of
+# each image is also booted (scripts/boot-test.sh). See scripts/repro/.
 #
 # It runs on every pull request, so that its result can be a required check:
 # a workflow left out by a paths filter never reports, and a required check
@@ -108,7 +107,7 @@ jobs:
       - name: Install QEMU and tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils lvm2 xfsprogs createrepo-c
+          sudo apt-get install -y qemu-system-x86 qemu-utils lvm2 xfsprogs createrepo-c mtools dosfstools
 
       - name: Enable KVM
         run: |
@@ -138,6 +137,15 @@ jobs:
           watcher=$!
           trap 'pkill -P "${watcher}" || true; kill "${watcher}" 2>/dev/null || true' EXIT
           PKR_VAR_cpus="$(nproc)" ./build.sh "${IMAGE}"
+
+      # Boot the finished VHD as a clone would first boot (cloud-init from a
+      # NoCloud seed) and check it comes up. Once per image is enough: the two
+      # builds' VHDs are checked to be identical.
+      - name: Boot test
+        if: matrix.build == 'a'
+        run: |
+          vhds=(output/alma_"${IMAGE#alma}"_*/*.vhd)
+          scripts/boot-test.sh "${vhds[0]}"
 
       # The content digest with its manifests, the build evidence and the
       # files' digests: a few tens of MB, where the image is GBs. The runner's
@@ -189,7 +197,7 @@ jobs:
           path: ${{ runner.temp }}/snapshots
 
       # The whole report goes to the log; the step summary gets as much as
-      # fits in its 1 MiB. Fails when the content digests differ.
+      # fits in its 1 MiB. Fails when the VHDs or their content digests differ.
       - name: Compare
         run: |
           snapshots="${RUNNER_TEMP}/snapshots"
@@ -204,7 +212,7 @@ jobs:
           cat "${RUNNER_TEMP}/report.md"
           head -c 1000000 "${RUNNER_TEMP}/report.md" >> "$GITHUB_STEP_SUMMARY"
           if (( status != 0 )); then
-            echo "::error::The two ${IMAGE} builds' content digests differ; the report lists what differs"
+            echo "::error::The two ${IMAGE} builds differ; the report lists what differs"
           fi
           exit "${status}"
 
