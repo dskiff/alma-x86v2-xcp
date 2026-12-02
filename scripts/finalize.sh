@@ -2,6 +2,8 @@
 # Turn a finished build's qcow2 disk into the release VHD.
 # Usage: finalize.sh <build dir> <image>     (Packer's post-processor runs it)
 #
+# 0. In a locked build, checks that the image's packages are exactly the
+#    lockfile's.
 # 1. Converts the disk to a raw file.
 # 2. Runs scripts/normalize.sh on it, which needs root and Linux (losetup,
 #    LVM, XFS): it removes what the VM wrote after seal.sh, while it shut
@@ -37,6 +39,12 @@ epoch=$(<"${epoch_file}")
   echo "ERROR: ${epoch_file} doesn't hold a Unix time" >&2
   exit 1
 }
+
+# A locked build must have installed exactly its lockfile's packages, whatever
+# installed them (scripts/rpm-lock.py check).
+if grep -qx 'rpms: "locked"' "${dir}/build-evidence/build_info.yaml"; then
+  python3 "${here}/rpm-lock.py" check "${image}" "${dir}/build-evidence/packages.txt"
+fi
 
 raw="${dir}/disk.raw"
 trap 'rm -f "${raw}"' EXIT

@@ -12,7 +12,9 @@ import difflib
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 from collections import Counter
 
 TEXT_LIMIT = 256 * 1024
@@ -45,6 +47,27 @@ def text_diff(a: str, b: str, name: str, limit: int = DIFF_LINES) -> None:
         print(line[:300])
     if len(lines) > limit:
         print(f"... {len(lines) - limit} more diff lines")
+    print("```")
+
+
+def big_diff(a: str, b: str, name: str, limit: int) -> None:
+    """text_diff for large files, one XML/HTML tag per line, using diff(1)."""
+    with tempfile.TemporaryDirectory() as d:
+        paths = []
+        for side, text in (("A", a), ("B", b)):
+            path = os.path.join(d, side)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(re.sub(r">\s*<", ">\n<", text))
+            paths.append(path)
+        out = subprocess.run(
+            ["diff", "-U1", "--label", f"A/{name}", "--label", f"B/{name}", *paths],
+            stdout=subprocess.PIPE, text=True, errors="replace",
+        ).stdout.splitlines()
+    print("```diff")
+    for line in out[:limit]:
+        print(line[:300])
+    if len(out) > limit:
+        print(f"... {len(out) - limit} more diff lines")
     print("```")
 
 
@@ -210,10 +233,9 @@ def main() -> None:
                 print(f"- `{n}`: identical")
                 continue
             print(f"- `{n}`: **differs**")
-            # One tag per line, so a diff shows which elements differ.
-            def tags(s: str) -> str:
-                return re.sub(r">\s*<", ">\n<", s)
-            text_diff(tags(a), tags(b), n, limit=150)
+            # One tag per line, so a diff shows which elements differ. These
+            # files are tens of MB, too large for difflib.
+            big_diff(a, b, n, limit=150)
 
     section("Filesystems")
     fss = sorted(set(os.listdir(os.path.join(a_dir, "manifest"))) | set(os.listdir(os.path.join(b_dir, "manifest"))))

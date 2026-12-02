@@ -58,6 +58,13 @@ scap-security-guide
 aide
 audit
 policycoreutils
+# Packages the CIS remediations would otherwise install with dnf during
+# the scan, from the image's floating repositories rather than the
+# lockfile. scripts/finalize.sh fails a locked build that installed any
+# package the lockfile doesn't list.
+systemd-journal-remote
+# The CIS key rule's remediation installs it (AlmaLinux 10).
+sequoia-sq
 
 # No kdump: it builds an initramfs of its own at every boot.
 -kexec-tools
@@ -172,6 +179,13 @@ system_info:
     lock_passwd: true
     sudo: ["ALL=(ALL) NOPASSWD:ALL"]
 EOF
+
+# Trust AlmaLinux's signing key in the rpmdb now. Anaconda installs without
+# importing it, and CIS's ensure_almalinux_gpgkey_installed remediation fails
+# to import it on AlmaLinux 10. (Before the kickstarts installed the CIS
+# remediations' packages, dnf imported it while installing one of them.)
+rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-AlmaLinux-10
+rpm -q gpg-pubkey
 
 # Install security updates automatically (dnf-automatic.timer is enabled above).
 # It never reboots: new kernels take effect at the next planned reboot.
