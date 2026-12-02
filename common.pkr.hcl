@@ -93,8 +93,9 @@ locals {
   # is forwarded from the host's loopback), and only for a day, which covers
   # even a slow TCG build.
   # Each image's kickstart, as the build serves it. The disk layout is shared
-  # (http/storage.ks.pkrtpl): opt_mib is the one size that differs, since
-  # AlmaLinux 10's mkfs.xfs won't make a filesystem under 300 MiB.
+  # (http/storage.ks.pkrtpl). /opt is 300 MiB on both: AlmaLinux 10's
+  # mkfs.xfs, and the host's that scripts/repack-xfs.sh runs, won't make a
+  # filesystem under 300 MiB.
   # rpms/<image>.repos: one "<name> <url>" line per repository.
   rpm_repos = {
     for image in ["alma9", "alma10"] : image => [
@@ -104,7 +105,7 @@ locals {
   }
 
   kickstarts = {
-    for image, opt_mib in { alma9 = 128, alma10 = 300 } : image => templatefile("${path.root}/http/${image}.ks.pkrtpl", {
+    for image, opt_mib in { alma9 = 300, alma10 = 300 } : image => templatefile("${path.root}/http/${image}.ks.pkrtpl", {
       build_ssh_authorized_key = local.build_ssh_authorized_key
       repos = var.rpm_repo_url != "" ? "url --url=${var.rpm_repo_url}/${image}/" : join("\n", [
         for i, r in local.rpm_repos[image] : i == 0 ? "url --url=${r[1]}" : "repo --name=${r[0]} --baseurl=${r[1]}"
