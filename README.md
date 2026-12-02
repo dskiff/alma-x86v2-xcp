@@ -167,7 +167,11 @@ cat /tmp/digest/DIGEST alma9-9.9-v0.20261207.0.content-digest
 
 The Reproducibility workflow builds each image twice, on two runners, and
 fails when the two content digests differ; its report lists every differing
-path. Only KVM builds on GitHub's runners are checked.
+path. Only KVM builds on GitHub's runners are checked. It runs on every pull
+request, and builds only when the PR changes something that goes into an image
+(the templates, `build.sh`, `http/`, `rpms/`, `scripts/` or the workflow); its
+`Reproducible` job reports the result either way, so that is the check to
+require.
 `scripts/repro/snapshot.sh` (without `--content-only`) and
 `scripts/repro/compare.py` also compare two builds block by block on one
 machine, for chasing the VHD bytes that still differ.
