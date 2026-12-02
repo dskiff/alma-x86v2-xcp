@@ -5,9 +5,9 @@
 # repo  <name> <url> <metadata revision>
 # comps <repo> <path> <sha256>
 # rpm   <repo> <path> <sha256> <size>
-repo baseos https://repo.almalinux.org/almalinux/10/BaseOS/x86_64_v2/os/ 1796142781
-repo appstream https://repo.almalinux.org/almalinux/10/AppStream/x86_64_v2/os/ 1796142784
-repo crb https://repo.almalinux.org/almalinux/10/CRB/x86_64_v2/os/ 1796142778
+repo baseos https://repo.almalinux.org/almalinux/10/BaseOS/x86_64_v2/os/ 1796206475
+repo appstream https://repo.almalinux.org/almalinux/10/AppStream/x86_64_v2/os/ 1796222702
+repo crb https://repo.almalinux.org/almalinux/10/CRB/x86_64_v2/os/ 1796221709
 repo extras https://repo.almalinux.org/almalinux/10/extras/x86_64_v2/os/ 1794846955
 repo epel https://repo.almalinux.org/almalinux-epel/10z/x86_64_v2/ 1796115089
 comps baseos repodata/ca749bb0b66434360c4646c046cda42e544f73c9f8230cef2a3e134e40223ac6-comps.xml ca749bb0b66434360c4646c046cda42e544f73c9f8230cef2a3e134e40223ac6
@@ -175,7 +175,7 @@ rpm baseos Packages/libkcapi-hmaccalc-1.5.1-1.el10_2.x86_64_v2.rpm 0e623b4ace172
 rpm baseos Packages/libldb-4.24.5-101.el10.x86_64_v2.rpm dcef8069497631b0ce79405aad8e351c0f6140fad7efadfd4f61df949e58074c 189795
 rpm appstream Packages/libmicrohttpd-1.0.0-3.el10.x86_64_v2.rpm 5f8c198cd3cf6ee5091ebb8c00b4b9b53cd33d2cb7bb0f7ad386647ab2820b75 130776
 rpm baseos Packages/libmnl-1.0.5-7.el10.x86_64_v2.rpm 972ffae5b746addc46f61f79700ef1a716d257ecc226ec8e77bb9bbdee3671e4 28600
-rpm baseos Packages/libmodulemd-2.15.0-12.el10.x86_64_v2.rpm b456e569d04cf4352bf04cd32e5fb51b33f879a540b2dd312d61bc6c73a00f41 237868
+rpm baseos Packages/libmodulemd-2.15.0-13.el10_3.x86_64_v2.rpm 349eb8112ba3bf54f3aab642a0c3013a562645ba877fd2264bd82b97300a7039 237355
 rpm baseos Packages/libmount-2.40.2-24.el10_3.24.x86_64_v2.rpm 632cec4f670759b6b03a655b5a557c303e7a2b026a02ea24839b0dfd87c01c21 160634
 rpm baseos Packages/libndp-1.9-2.el10.x86_64_v2.rpm ff63c97876136775ff9f3c49f7af8a09a08cec5715f9487241ed27f3140e1a0c 38022
 rpm baseos Packages/libnetfilter_conntrack-1.0.9-12.el10.x86_64_v2.rpm 5edc0843bcddc1a12774f1b19e9d58651fcb7ebbfa65f3785cc74d8c79e035e1 59894
@@ -322,7 +322,7 @@ rpm baseos Packages/rpm-plugin-selinux-4.19.1.1-29.el10_3.alma.1.x86_64_v2.rpm 1
 rpm baseos Packages/rpm-plugin-syslog-4.19.1.1-29.el10_3.alma.1.x86_64_v2.rpm 0ce38b7b2286c725769e04bede94da9e79a3f4608106ff6a4642e4775ee90c9e 18302
 rpm baseos Packages/rpm-sequoia-1.10.2.3-1.el10.x86_64_v2.rpm b227ca9eba01ec7cc494d0097baf19d3bfe9c3044e7c468277ca04eecdb7abc9 981971
 rpm baseos Packages/rpm-sign-libs-4.19.1.1-29.el10_3.alma.1.x86_64_v2.rpm 9e03fe88d2de52481256434c3f67475cbf468bb9ae95cdae17e180dbe83bf0d9 22838
-rpm appstream Packages/rsyslog-8.2604.0-5.el10_3.1.x86_64_v2.rpm a1240c7b0c2b8bb7aec44741e8c9fc0457870c37a70c30ff426d6b1da8c3589c 944783
+rpm appstream Packages/rsyslog-8.2604.0-5.el10_3.4.x86_64_v2.rpm a7e59cd66dbce19544316baeb2d7c3d39772f7a6aa96c2406172012e887b76b3 947489
 rpm baseos Packages/samba-common-4.24.5-101.el10.noarch.rpm 7ba018ee5005fa4578002140bf3e33ae0d68f2972d35cc15c09f6853e2cc4953 189966
 rpm baseos Packages/samba-core-libs-4.24.5-101.el10.x86_64_v2.rpm 1fe63b51abe8b8ed7073d6b2e0f4a13ae1bb890c7f54e42ce64f05c118fbe9c5 476568
 rpm baseos Packages/samba-ndr-libs-4.24.5-101.el10.x86_64_v2.rpm 2f24a399c9a8a91cc60f16c3d01c73530f084d15d89d4691eb110bf6c56e1fe2 1189046
@@ -332,8 +332,8 @@ rpm baseos Packages/selinux-policy-42.1.27-2.el10_3.2.noarch.rpm 29c2ebe2df9c6cd
 rpm baseos Packages/selinux-policy-targeted-42.1.27-2.el10_3.2.noarch.rpm 523a873163c09d5d381d6f31fa96bb351a305dff9061e582e8d2b78fc31afbcd 6477718
 rpm appstream Packages/sequoia-sq-1.4.0.2-3.el10_3.x86_64_v2.rpm 236fb1936c0b0f58bcf9be98069b99925c7000de2ce10baa2f4a7fe6f7fefb16 6316975
 rpm baseos Packages/setup-2.14.5-7.el10.noarch.rpm 4065c6f500ac20468530177b1a6012145c490c018a5d2812c951b0b7e919bc5b 150090
-rpm baseos Packages/sg3_utils-1.48-10.el10.x86_64_v2.rpm eb47c3d59e0978b7fa03e44ce63a6818e2a06248eb6eefd453af240ad11a70b0 1138766
-rpm baseos Packages/sg3_utils-libs-1.48-10.el10.x86_64_v2.rpm e5067c93ab4dc9f968d1e50ca8b9704c0dea161597b8edb067ce0ad76277869d 107622
+rpm baseos Packages/sg3_utils-1.48-10.el10_3.1.x86_64_v2.rpm 7d7e5e522be7cbc19fe1b774b544a4bb4797ca35b04a30bf4eef3af794be938a 1182070
+rpm baseos Packages/sg3_utils-libs-1.48-10.el10_3.1.x86_64_v2.rpm dd9f000934e5abef6903be0e36e9a9293ebf280ee52aab203b44bef24f5cac75 107945
 rpm baseos Packages/shadow-utils-4.15.0-13.el10.x86_64_v2.rpm ccf2b22ab1df0c58742fd7dbb5ba86878fbbfbd68cb9e145d432abb45bd7709e 1311643
 rpm baseos Packages/slang-2.3.3-8.el10.x86_64_v2.rpm e8de2cd931ca3c41d2929ffcb095c78664d6a15efe455fd08653ea976707c023 428863
 rpm baseos Packages/sqlite-libs-3.46.1-7.el10_3.x86_64_v2.rpm b39f03dd1b4a8ec93f19b98562eea532ce455718f5a70b1573f325822ff964db 758473
