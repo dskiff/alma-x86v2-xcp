@@ -44,6 +44,14 @@ for region in pvhead boot root opt var logs auditlogs home swap; do
   echo "-- block ${first}: a, then b"
   dd if="${work}/a.raw" bs=4096 skip=$((s + first)) count=1 status=none | xxd | grep -v '0000 0000 0000 0000 0000 0000 0000 0000' | head -8
   dd if="${work}/b.raw" bs=4096 skip=$((s + first)) count=1 status=none | xxd | grep -v '0000 0000 0000 0000 0000 0000 0000 0000' | head -8
+  if [[ ${region} == pvhead ]]; then
+    echo "-- LVM metadata text, a vs b"
+    diff <(dd if="${work}/a.raw" bs=4096 skip=$((s + 1)) count=1 status=none | strings -n 1) \
+      <(dd if="${work}/b.raw" bs=4096 skip=$((s + 1)) count=1 status=none | strings -n 1)
+    echo "-- mda header, a vs b"
+    cmp -l <(dd if="${work}/a.raw" bs=4096 skip=$((s + 1)) count=1 status=none) \
+      <(dd if="${work}/b.raw" bs=4096 skip=$((s + 1)) count=1 status=none) | head -20
+  fi
   case ${region} in pvhead | swap) continue ;; esac
   dev=/dev/vg0/${region}
   [[ ${region} == boot ]] && dev=${loop}p2
