@@ -147,14 +147,13 @@ rpm baseos Packages/libattr-2.6.0-2.el10.x86_64_v2.rpm eb843d7878e4f7cf34c6031a8
 rpm baseos Packages/libbasicobjects-0.1.1-58.el10.x86_64_v2.rpm e65c6957c022be2150e69e07066e42fcfa8fc85d119e14a49766b3152b77fda8 26136
 rpm baseos Packages/libblkid-2.40.2-24.el10_3.24.x86_64_v2.rpm a9b98ee5c744ed750cb79a8199433857814bc2f2a333c7ffa34806a491409c5f 126302
 rpm baseos Packages/libbpf-1.7.0-2.el10.x86_64_v2.rpm 2843d7d0c1cdd998b7fb2138d24cbfd598193583aa51c4c720e4d958674e6029 200373
-rpm baseos Packages/libbrotli-1.1.0-8.el10_2.1.x86_64_v2.rpm c7e097010eeafbdee1c217d029bf558443b2b280171c733637c28aabc38073f8 347265
 rpm baseos Packages/libcap-2.69-7.el10_2.1.x86_64_v2.rpm a533ba80d9ae554416c1eb7369d5a2a578ef8d31457f00802878fff2c215304b 86233
 rpm baseos Packages/libcap-ng-0.9.3-2.el10.x86_64_v2.rpm 9b398b4a2f7e153fb37017cc825d959a2d540c9e28cfc11aa1ed2ac03ff2bb6b 33732
 rpm baseos Packages/libcbor-0.11.0-3.el10.x86_64_v2.rpm 8d4366ee5820ae618cd3261a412f77d6ba5fdfb0ba729c8587fc56a368cec96e 33880
 rpm baseos Packages/libcollection-0.7.0-58.el10.x86_64_v2.rpm f8396afd5162a2c9cb1098edb653fe1ffe51ecbf1850c27890a44b0a8dc32787 44655
 rpm baseos Packages/libcom_err-1.47.1-5.el10.x86_64_v2.rpm 9f3787ee879bd0e1c421c14f0ab27e96e2dffd5f50fa0670667e0a80fd961729 26657
 rpm baseos Packages/libcomps-0.1.21-3.el10.x86_64_v2.rpm 1f32a13fcfe5a9acd65cd89bdb852aca9632943fe6cc94e805ab7af20c522a12 79106
-rpm baseos Packages/libcurl-8.12.1-9.el10_3.x86_64_v2.rpm b49a48422d5cf1376503c86790c50b86e6e112931f7503ce4071b8dca4567fe4 378399
+rpm baseos Packages/libcurl-minimal-8.12.1-9.el10_3.x86_64_v2.rpm b1ab1f37cde7eff0d3162f6197c01fe73f01004df4939f6f888a64586392857c 304249
 rpm baseos Packages/libdhash-0.5.0-58.el10.x86_64_v2.rpm 156222338aacca0eda8197657f6bf98082a4c96cf6284afedf97a50988b4abd7 29024
 rpm baseos Packages/libdnf-0.73.1-17.el10.alma.1.x86_64_v2.rpm 4ffd2764a1fe3a610139edd9fe1c047d53eb39364a9121a0873d9ede7aeed9ea 709822
 rpm baseos Packages/libeconf-0.6.2-4.el10.x86_64_v2.rpm 96ae8779c56863dbc6bbec93b8ccebf101cc24fa16e516ca772eabd4d27bcf96 32723
@@ -199,8 +198,6 @@ rpm baseos Packages/libsepol-3.11-2.el10.x86_64_v2.rpm 8b6d89d1b54ee89ada8f99151
 rpm baseos Packages/libsmartcols-2.40.2-24.el10_3.24.x86_64_v2.rpm 2ce0cc70bf2eaa7c719dbc75b0fd8bec744da010754e68b77025ba58ef27cbc3 84078
 rpm baseos Packages/libsolv-0.7.33-5.el10_2.alma.1.x86_64_v2.rpm e895ffa0c46f76581d290afd40baae1bc23e918e5216f18a707d4f2d3148afb2 441112
 rpm baseos Packages/libss-1.47.1-5.el10.x86_64_v2.rpm 28e7e5fd1fac104a5b523386e7d9b8bf82015160705afef0c121813207f42a5f 32177
-rpm baseos Packages/libssh-0.12.2-2.el10.x86_64_v2.rpm 037ad207226245f61ebc8e345fedfcca39c9afe6eb91716903fe584229de263c 284118
-rpm baseos Packages/libssh-config-0.12.2-2.el10.noarch.rpm 92bde602b43a1bb4cb48c0f6cf2b9791712f30a15281e9006e875139575cacb4 8703
 rpm baseos Packages/libsss_certmap-2.13.1-3.el10_3.x86_64_v2.rpm 117ea8b024b846cdf51e39cf685918c333ea1ee2bb016bddd3cf9329fa7196b7 92915
 rpm baseos Packages/libsss_idmap-2.13.1-3.el10_3.x86_64_v2.rpm 063e742753083a1e73f6e450ace41ac8f6b3c37fa41c4ee56c9229d7bf351e53 43515
 rpm baseos Packages/libsss_nss_idmap-2.13.1-3.el10_3.x86_64_v2.rpm 3ee045558d1c3d10b38b2352bb46b463eca139fd7d069d8442d0e050965603d2 47127
