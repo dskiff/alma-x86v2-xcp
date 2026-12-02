@@ -58,35 +58,72 @@ src() { # <name> <order>
   mount -o remount,ro "mnt-${name}"
 }
 
-populate() { # <source mount> <out image>
+# The features EL9's mkfs.xfs (xfsprogs 6.4) enables, so EL9's 5.14 kernel can
+# mount the result. 6.18 adds rmapbt and nrext64 by default.
+features=(-m "crc=1,finobt=1,rmapbt=0,reflink=1,bigtime=1,inobtcount=1" -i "sparse=1,nrext64=0,exchange=0" -n "ftype=1,parent=0")
+
+populate() { # <source dir> <out image>
   rm -f "$2"
   truncate -s "${size}" "$2"
   SOURCE_DATE_EPOCH=${epoch} DETERMINISTIC_SEED=1 \
-    mkfs.xfs -f -m uuid=12345678-1234-4123-8123-123456789abc -L spike \
+    mkfs.xfs -q -f "${features[@]}" -m uuid=12345678-1234-4123-8123-123456789abc -L spike \
     -p file="$1" "$2"
+}
+
+# Copy a tree into a tmpfs in sorted order, so that readdir order (which
+# mkfs.xfs -p walks in) no longer depends on how the source was created.
+stage() { # <source dir> <stage dir>
+  mkdir -p "$2"
+  mount -t tmpfs -o mode=0755 tmpfs "$2"
+  tar --sort=name --xattrs --xattrs-include='*' --acls --numeric-owner -C "$1" -cf - . |
+    tar --xattrs --xattrs-include='*' --acls --numeric-owner -C "$2" -xpf -
 }
 
 src s1 fwd
 sleep 3
 src s2 rev
 
-echo "== source readdir order"
-ls -U mnt-s1/usr/bin | tr '\n' ' '; echo
-ls -U mnt-s2/usr/bin | tr '\n' ' '; echo
+echo "== source xattrs (s1)"
+getfattr -R -d -m - -h mnt-s1/etc
+stage mnt-s1 stage1
+stage mnt-s2 stage2
+echo "== readdir order: sources, then staged"
+for d in mnt-s1 mnt-s2 stage1 stage2; do
+  find "${d}/usr/bin" -mindepth 1 -maxdepth 1 -printf '%f ' ; echo
+done
+echo "== staged xattrs (stage2)"
+getfattr -R -d -m - -h stage2/etc
 
 populate mnt-s1 out1a.img
 populate mnt-s1 out1b.img
 sleep 2
 populate mnt-s2 out2.img
+populate stage1 outs1.img
+sleep 2
+populate stage2 outs2.img
+
+# mkfs.xfs gives the root directory SOURCE_DATE_EPOCH as its mtime; set the
+# source's.
+root_mtime=$(stat -c %Y mnt-s1)
+for img in outs1.img outs2.img; do
+  root_ino=$(xfs_db -r -c sb -c 'print rootino' "${img}" | awk '{print $3}')
+  xfs_db -x -c "inode ${root_ino}" -c "write -d core.mtime.sec ${root_mtime}" -c "write -d core.mtime.nsec 0" "${img}" >/dev/null
+  if xfs_repair -n "${img}" >/dev/null 2>&1; then
+    echo "${img}: xfs_repair -n clean"
+  else
+    echo "${img}: xfs_repair -n FOUND PROBLEMS"
+  fi
+done
 
 echo "== image digests"
-sha256sum out1a.img out1b.img out2.img
+sha256sum out1a.img out1b.img out2.img outs1.img outs2.img
 cmp -l out1a.img out1b.img | wc -l | sed 's/^/differing bytes 1a vs 1b: /'
 cmp -l out1a.img out2.img | wc -l | sed 's/^/differing bytes 1a vs 2: /'
+cmp -l outs1.img outs2.img | wc -l | sed 's/^/differing bytes staged 1 vs staged 2: /'
 
 echo "== result"
 mkdir -p mnt-out
-mount -o loop,ro out1a.img mnt-out
+mount -o loop,ro outs2.img mnt-out
 xfs_info mnt-out
 find mnt-out -printf '%y %m %U:%G n=%n s=%s blocks=%b a=%A@ m=%T@ c=%C@ %p\n' | sort -k9
 echo "-- birth times"
@@ -96,9 +133,7 @@ getfattr -R -d -m - -h mnt-out 2>/dev/null
 getfacl -R mnt-out/etc 2>/dev/null || true
 umount mnt-out
 echo "-- inode generations"
-xfs_db -r -c "inode 128" -c "print core.gen core.crtime core.ctime core.atime" out1a.img || true
-xfs_db -r -c "inode 131" -c "print core.gen core.crtime core.ctime core.atime" out1a.img || true
-xfs_db -r -c "inode 131" -c "print core.gen" out2.img || true
+xfs_db -r -c "inode 131" -c "print core.gen core.crtime core.ctime core.atime core.mtime" outs2.img || true
 echo "== source sizes vs out (default mkfs on source)"
 xfs_info mnt-s1 | head -3
-umount mnt-s1 mnt-s2
+umount mnt-s1 mnt-s2 stage1 stage2
