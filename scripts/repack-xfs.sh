@@ -105,7 +105,11 @@ repack() { # <name> <device>
   )
   if [[ -n "${label}" ]]; then args+=(-L "${label}"); fi
   # mkfs.xfs discards the whole device first, so the old blocks read as zeros.
-  SOURCE_DATE_EPOCH=${epoch} DETERMINISTIC_SEED=1 mkfs.xfs "${args[@]}" "${dev}"
+  # Since xfsprogs 5.19 it refuses a filesystem under 300 MiB (or a log under
+  # 64 MiB) unless it runs under fstests; AlmaLinux 9's /opt is 128 MiB (its
+  # mkfs.xfs made it). QA_CHECK_FS is how fstests tells mkfs.xfs it is there;
+  # it lifts only those minimums, so the filesystem keeps its geometry.
+  SOURCE_DATE_EPOCH=${epoch} DETERMINISTIC_SEED=1 QA_CHECK_FS=xfs mkfs.xfs "${args[@]}" "${dev}"
   umount "${tree}"
   echo "Repacked ${name}"
 }
