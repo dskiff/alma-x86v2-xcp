@@ -190,6 +190,63 @@ class PreviewTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2, result.stderr)
 
+    def full_lock_refresh(self) -> dict[str, str]:
+        """A PR like a package trim: new packages and revisions, tooling, docs."""
+        lock = (self.repo.root / "rpms/alma9.lock").read_text()
+        lock = lock.replace("bbbb", "ffff").replace(" 100\n", " 101\n")
+        return {"rpms/alma9.lock": lock, "build.sh": "#!/bin/bash\necho\n", "README.md": "new\n"}
+
+    def test_package_and_tooling_change_holds_with_a_clear_message(self):
+        self.record_main()
+        head = self.branch(self.full_lock_refresh())
+        self.build("alma9", "1" * 64, "2" * 64)
+        code, r = self.run_preview(head)
+        self.assertEqual(code, 1)
+        alma9 = r["alma9"]
+        self.assertEqual(alma9["outcome"], "held")
+        message = alma9["message"]
+        # The package change is named as one that can change the image, and
+        # only the tooling as one that shouldn't.
+        self.assertIn("This PR changes Packages, which can change the image", message)
+        self.assertIn("and also Build tooling, which should leave it as it is", message)
+        self.assertIn("can't tell whether the Build tooling change changed alma9 too", message)
+        # Drift classes explain nothing, so the verdict leaves them out.
+        self.assertNotIn("Not an input", message)
+        self.assertNotIn("Repository revision", message)
+        self.assertNotIn("Packages, Build tooling", message)
+        # The table still lists every class the PR changes.
+        self.assertIn("Packages, Build tooling, Repository revision, Not an input", self.summary.read_text())
+
+    def test_package_and_tooling_change_with_label_releases(self):
+        self.record_main()
+        head = self.branch(self.full_lock_refresh())
+        self.build("alma9", "1" * 64, "2" * 64)
+        code, r = self.run_preview(head, "--labelled")
+        self.assertEqual(code, 0)
+        message = r["alma9"]["message"]
+        self.assertEqual(r["alma9"]["outcome"], "release")
+        self.assertIn("through Packages; will release when merged (Build tooling changed too", message)
+        self.assertNotIn("Not an input", message)
+
+    def test_package_change_message_leaves_out_drift_classes(self):
+        self.record_main()
+        lock = (self.repo.root / "rpms/alma9.lock").read_text().replace("bbbb", "ffff").replace(" 100\n", " 101\n")
+        head = self.branch({"rpms/alma9.lock": lock, "README.md": "new\n"})
+        self.build("alma9", "1" * 64, "2" * 64)
+        code, r = self.run_preview(head)
+        self.assertEqual(code, 0)
+        self.assertEqual(r["alma9"]["outcome"], "release")
+        self.assertIn("through Packages; will release", r["alma9"]["message"])
+        self.assertNotIn("Not an input", r["alma9"]["message"])
+
+    def test_tooling_only_change_message(self):
+        self.record_main()
+        head = self.branch({"build.sh": "#!/bin/bash\necho\n", "README.md": "new\n"})
+        self.build("alma9", "1" * 64, "2" * 64)
+        code, r = self.run_preview(head, "--no-enforce")
+        self.assertEqual(code, 0)
+        self.assertIn("this PR changes Build tooling, which should leave the image as it is", r["alma9"]["message"])
+
     def test_tooling_change_unchanged_image_passes(self):
         self.record_main()
         head = self.branch({"build.sh": "#!/bin/bash\necho\n"})
