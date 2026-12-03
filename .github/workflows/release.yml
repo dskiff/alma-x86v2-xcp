@@ -100,21 +100,30 @@ jobs:
   # A re-run of this run reuses its draft, and drafts that failed runs left
   # behind are deleted, so at most one unpublished draft is ever kept. A retry
   # whose plan predates the latest release fails instead of releasing.
+  #
+  # Two jobs, one per kind of release, so that only main's asks for the
+  # release environment. A full release, from main, creates its tag with the
+  # release App's token (a ruleset keeps creating any tag but a pre/ one to
+  # that App); its key is in the release environment, which only main may
+  # use. A pre-release, from another branch, creates its pre/ tag with the
+  # workflow's token. The plan makes a pre-release exactly when the run isn't
+  # on main.
   draft:
     name: Draft release
     needs: [plan, ci]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
-    # A full release (from main) creates its v* tag with the release App,
-    # whose key is in this environment. A pre-release, from another branch,
-    # has no environment, and creates its tag under pre/ (pre/<version>,
-    # which the tag ruleset on v* doesn't cover) with the workflow's token.
-    environment: ${{ github.ref == 'refs/heads/main' && 'release' || '' }}
+    # deployment: false: the job reads the environment's secret, and records
+    # no deployment.
+    environment:
+      name: release
+      deployment: false
     permissions:
-      contents: write # create a pre-release's tag, the draft release, delete stale drafts
+      contents: write # create the draft release, delete stale drafts; the release App creates the tag
     outputs:
       # The git tag, and the version that names the assets: the same for a
-      # full release, the tag without pre/ for a pre-release.
+      # full release.
       tag: ${{ steps.draft.outputs.tag }}
       version: ${{ steps.draft.outputs.version }}
     steps:
@@ -123,20 +132,20 @@ jobs:
         with:
           persist-credentials: false
 
-      # The release App's token: rulesets keep v* tags to that App. Its key
-      # is in the release environment, which only main may use.
       - name: Get the release App's token
         id: token
-        if: github.ref == 'refs/heads/main'
         env:
           APP_CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
           APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
         run: scripts/app-token.sh
 
+      # The App's token goes to the one call that creates the tag; listing,
+      # deleting and creating drafts use the workflow's.
       - name: Find or create the draft release
         id: draft
         env:
-          GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
+          GH_TOKEN: ${{ github.token }}
+          TAG_TOKEN: ${{ steps.token.outputs.token }}
           DATE: ${{ needs.plan.outputs.date }}
           PRERELEASE: ${{ needs.plan.outputs.prerelease }}
           SHA: ${{ github.sha }}
@@ -148,13 +157,45 @@ jobs:
         if: always() && steps.token.outputs.token != ''
         env:
           TOKEN: ${{ steps.token.outputs.token }}
-        run: |
-          curl -fsS -X DELETE -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" \
-            "${GITHUB_API_URL}/installation/token" || true
+        run: scripts/app-token.sh revoke
 
+  pre-draft:
+    name: Draft pre-release
+    needs: [plan, ci]
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # create the pre/ tag and the draft release, delete stale drafts
+    outputs:
+      # The git tag, pre/<version>, and the version that names the assets.
+      tag: ${{ steps.draft.outputs.tag }}
+      version: ${{ steps.draft.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find or create the draft release
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_TOKEN: ${{ github.token }}
+          DATE: ${{ needs.plan.outputs.date }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+          SHA: ${{ github.sha }}
+          BASE: ${{ needs.plan.outputs.base }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: scripts/release-draft.sh
+
+  # The jobs below run after whichever draft job ran. A skipped job skips
+  # the jobs that need it, however indirectly, unless their if: says
+  # otherwise, so each states the jobs it needs to have succeeded.
   images:
     name: Image (${{ matrix.image }})
-    needs: draft
+    needs: [draft, pre-draft]
+    if: ${{ !cancelled() && (needs.draft.result == 'success' || needs.pre-draft.result == 'success') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     # Write access is for the upload step. Passing the images to a separate
@@ -167,8 +208,8 @@ jobs:
         image: [alma9, alma10]
     env:
       IMAGE: ${{ matrix.image }}
-      TAG: ${{ needs.draft.outputs.tag }}
-      VERSION: ${{ needs.draft.outputs.version }}
+      TAG: ${{ needs.draft.outputs.tag || needs.pre-draft.outputs.tag }}
+      VERSION: ${{ needs.draft.outputs.version || needs.pre-draft.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -301,13 +342,14 @@ jobs:
 
   publish:
     name: Publish release
-    needs: [plan, draft, images]
+    needs: [plan, draft, pre-draft, images]
+    if: ${{ !cancelled() && needs.images.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write # write the notes and release.json, publish the draft release
     env:
-      TAG: ${{ needs.draft.outputs.tag }}
+      TAG: ${{ needs.draft.outputs.tag || needs.pre-draft.outputs.tag }}
       BASE: ${{ needs.plan.outputs.base }}
       PRERELEASE: ${{ needs.plan.outputs.prerelease }}
     steps:
@@ -401,10 +443,12 @@ jobs:
   ledger:
     name: Record in the ledger
     needs: [plan, draft, publish]
-    if: needs.plan.outputs.prerelease != 'true'
+    if: ${{ !cancelled() && needs.plan.outputs.prerelease != 'true' && needs.draft.result == 'success' && needs.publish.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
-    environment: release
+    environment:
+      name: release
+      deployment: false
     permissions:
       contents: read # check out the repo and download release.json; the release App appends
     env:
@@ -414,6 +458,21 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+
+      # With the workflow's token, before the App's exists: until a release
+      # is published, any workflow's token can replace its assets, so the
+      # App's token never shares a step with them. The entries must name this
+      # run's tag and commit.
+      - name: Read release.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          work="${RUNNER_TEMP}/ledger"
+          mkdir -p "${work}"
+          gh release download "${TAG}" --dir "${work}" --pattern release.json
+          python3 scripts/release-ledger.py from-release --tag "${TAG}" --commit "${GITHUB_SHA}" \
+            "${work}/release.json" >"${work}/entries.jsonl"
+          cat "${work}/entries.jsonl"
 
       # The release App's token: rulesets keep the image-digests branch to
       # that App. Its key is in the release environment, which only main may
@@ -427,20 +486,11 @@ jobs:
 
       - name: Append to the ledger
         env:
-          GH_TOKEN: ${{ github.token }}
-          APP_TOKEN: ${{ steps.token.outputs.token }}
-        run: |
-          work="${RUNNER_TEMP}/ledger"
-          mkdir -p "${work}"
-          gh release download "${TAG}" --dir "${work}" --pattern release.json
-          python3 scripts/release-ledger.py from-release "${work}/release.json" >"${work}/entries.jsonl"
-          cat "${work}/entries.jsonl"
-          GH_TOKEN="${APP_TOKEN}" python3 scripts/release-ledger.py append "${work}/entries.jsonl"
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: python3 scripts/release-ledger.py append "${RUNNER_TEMP}/ledger/entries.jsonl"
 
       - name: Revoke the release App's token
         if: always() && steps.token.outputs.token != ''
         env:
           TOKEN: ${{ steps.token.outputs.token }}
-        run: |
-          curl -fsS -X DELETE -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" \
-            "${GITHUB_API_URL}/installation/token" || true
+        run: scripts/app-token.sh revoke

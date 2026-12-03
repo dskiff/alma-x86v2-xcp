@@ -1,32 +1,62 @@
 #!/bin/bash
 # Mint an installation token for a GitHub App, scoped to this repository's
-# contents, and write it (masked) to $GITHUB_OUTPUT as token=<token>.
-# Usage: app-token.sh
+# contents, and write it (masked) to $GITHUB_OUTPUT as token=<token>; or
+# revoke one.
+# Usage: app-token.sh           mint
+#        app-token.sh revoke    revoke $TOKEN; only warns if that fails
 #
 # Environment:
-#   APP_CLIENT_ID    the App's Client ID
-#   APP_PRIVATE_KEY  the App's private key (PEM)
+#   APP_CLIENT_ID    the App's Client ID (mint)
+#   APP_PRIVATE_KEY  the App's private key, PEM (mint)
+#   TOKEN            the token to revoke (revoke)
 #   GITHUB_REPOSITORY, GITHUB_API_URL, GITHUB_OUTPUT  set by Actions
 #
 # The token is an RS256 JWT signed with the App's key, exchanged for an
 # installation token with only contents: write on this one repository. The
 # key goes to openssl through a pipe and never touches the disk; it's checked
-# first, so a wrong secret fails with a message that says so. Revoke the
-# token when done: DELETE /installation/token with it.
+# first, so a wrong secret fails with a message that says so. The JWT and
+# the token reach curl through a pipe too, never on a command line, where
+# other processes could read them. Revoke the token when done.
 #
 # Used for the release App (see "reproducible builds" in README.md), whose
 # token may write tags and the image-digests branch, which rulesets protect
 # from everyone else. Only jobs in the release environment, which main alone
 # may use, have its key.
+#
+# .github/workflows/rpm-lock-push.yml mints the RPM lock App's token the
+# same way, inline: it checks nothing out, so it can't run this script. A
+# change to one belongs in the other.
 
 set -euo pipefail
+
+api_url=${GITHUB_API_URL:-https://api.github.com}
+
+# curl, with a timeout and retries on transient failures (timeouts, 429,
+# 5xx). -f keeps a failed attempt's body out of the output, so a retry
+# can't garble it. $1 is the bearer credential, which curl reads from a
+# pipe; printf is a builtin, so it's on no command line.
+call() {
+  local credential=$1
+  shift
+  curl -fsS --max-time 30 --retry 3 --retry-connrefused \
+    -H @<(printf 'Authorization: Bearer %s\n' "${credential}") \
+    -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+    "$@"
+}
+
+if [[ "${1:-}" == revoke ]]; then
+  : "${TOKEN:?}"
+  if ! call "${TOKEN}" -X DELETE "${api_url}/installation/token"; then
+    echo "::warning::Couldn't revoke the App's token; it expires within the hour"
+  fi
+  exit 0
+fi
 
 : "${APP_CLIENT_ID:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_OUTPUT:?}"
 if [[ -z "${APP_PRIVATE_KEY:-}" ]]; then
   echo "::error::The App's private key isn't set" >&2
   exit 1
 fi
-api_url=${GITHUB_API_URL:-https://api.github.com}
 
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 # Carriage returns from a pasted PEM are dropped.
@@ -41,12 +71,13 @@ payload=$(jq -cn --arg iss "${APP_CLIENT_ID}" --argjson now "${now}" '{iat: ($no
 signature=$(printf '%s.%s' "${header}" "${payload}" | openssl dgst -sha256 -sign <(key) -binary | b64url)
 jwt="${header}.${payload}.${signature}"
 
-api() { curl -fsS -H "Authorization: Bearer ${jwt}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "$@"; }
-installation=$(api "${api_url}/repos/${GITHUB_REPOSITORY}/installation" | jq -r .id)
-token=$(api -X POST "${api_url}/app/installations/${installation}/access_tokens" \
-  -d "$(jq -cn --arg repo "${GITHUB_REPOSITORY#*/}" '{repositories: [$repo], permissions: {contents: "write"}}')" | jq -r .token)
-if [[ -z "${token}" || "${token}" == null ]]; then
-  echo "::error::Couldn't get an installation token for the App" >&2
+if ! installation=$(call "${jwt}" "${api_url}/repos/${GITHUB_REPOSITORY}/installation" | jq -er .id); then
+  echo "::error::Couldn't find the App's installation on ${GITHUB_REPOSITORY}. A 404 above means the App isn't installed on it, or the Client ID is another App's." >&2
+  exit 1
+fi
+body=$(jq -cn --arg repo "${GITHUB_REPOSITORY#*/}" '{repositories: [$repo], permissions: {contents: "write"}}')
+if ! token=$(call "${jwt}" -X POST "${api_url}/app/installations/${installation}/access_tokens" -d "${body}" | jq -er .token); then
+  echo "::error::Couldn't get an installation token for the App. A 422 above means it lacks Contents: Read and write on ${GITHUB_REPOSITORY}." >&2
   exit 1
 fi
 echo "::add-mask::${token}"
