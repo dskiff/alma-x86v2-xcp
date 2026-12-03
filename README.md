@@ -111,9 +111,10 @@ build removed in `build-only-packages.txt`.
 Renovate opens a PR when a repository's metadata changes. On that PR, the RPM
 lock workflow (`.github/workflows/rpm-lock.yml`) builds each image from the
 floating repositories (`RPM_LOCK=0 ./build.sh`), writes the packages it
-installed into the lockfile (`scripts/rpm-lock.py lock`), checks that a build
-from the new lockfile installs the same packages, and pushes the lockfile to
-the PR. Merging that PR is what moves the images to newer packages. The
+installed into the lockfile (`scripts/rpm-lock.py lock`), and pushes the
+lockfile to the PR. Reproducibility then builds each image twice from the
+new lockfile, on the lock commit, so a lockfile that doesn't build fails
+there. Merging that PR is what moves the images to newer packages. The
 workflow also runs on a PR that changes what a build installs (the templates,
 the kickstarts or the CIS scan), so a new package lands in the lockfile with
 the change that needs it. Every locked build checks that it installed exactly
