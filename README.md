@@ -230,7 +230,12 @@ What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
   changed since the tag the difference can't be attributed and is held; and
   when the tag still rebuilds but `release/inputs.toml` says nothing that can
   change the image changed, it's drift whose likely cause is a misclassified
-  path (`scripts/release-check.py` has the rules). Drift, a held release and
+  path (`scripts/release-check.py` has the rules). Build tooling that
+  Renovate merged without `image-change-expected` before an image's first
+  change since the tag (a QEMU bump, say, then a package bump) is cleared by
+  rebuilding the commit just before that change instead of the tag; tooling
+  merged after the last change is cleared by rebuilding that change and
+  comparing it with main's build. Drift, a held release and
   a broken build each keep a GitHub issue open, labelled `drift`,
   `release-held` and `build-broken`. For now it runs in shadow mode: it only
   reports what it would do, and the Release workflow (the first and third

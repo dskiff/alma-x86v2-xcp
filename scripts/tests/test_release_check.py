@@ -91,6 +91,31 @@ def judge(**kw) -> dict:
     return rc.judge("alma9", **args)
 
 
+SHA3, SHA4 = "3" * 40, "4" * 40
+
+
+def tool(sha: str, labels: list[str] | None = None, number: int = 7) -> dict:
+    """A commit that changed alma9's Build tooling only."""
+    return dict(commit(sha, labels, number), input_images=[])
+
+
+def pkg(sha: str, images: tuple[str, ...] = ("alma9",)) -> dict:
+    """A commit that changed packages only."""
+    return {"sha": sha, "subject": "pkg", "tooling_images": [], "input_images": list(images), "prs": []}
+
+
+def nix(qemu: str) -> dict:
+    """Runner details with QEMU from devbox.lock."""
+    return {
+        "qemu": f"QEMU emulator version {qemu}",
+        "qemu_path": f"/nix/store/{qemu}-qemu/bin/qemu-system-x86_64",
+        "qemu_img_path": f"/nix/store/{qemu}-qemu/bin/qemu-img",
+    }
+
+
+PACKAGES_AND_TOOLING = cls("hold", {"packages": ["rpms/alma9.lock"], "tooling": ["devbox.lock"]})
+
+
 class JudgeTest(unittest.TestCase):
     def assertVerdict(self, r: dict, verdict: str, alert: str | None) -> None:
         self.assertEqual((r["verdict"], r["alert"]), (verdict, alert), r["message"])
@@ -224,6 +249,193 @@ class JudgeTest(unittest.TestCase):
         with self.assertRaises(KeyError):
             judge(classification={})
 
+    # Renovate's staggered bumps: Build tooling that leaves the image as it
+    # is, merged beside a package bump, in either order.
+
+    def test_tooling_before_the_package_bump_is_cleared_by_the_lead_rebuild(self):
+        commits = [tool(SHA1), pkg(SHA2)]
+        seg = rc.segment("alma9", commits)
+        self.assertEqual((seg["lead"], seg["trail"]), (SHA1, None))
+        # main's build has the new QEMU, the rebuild of SHA1 too.
+        r = judge(
+            build=build(C, D, **nix("11.0")),
+            counterfactual=cf("match", build(A, B, **nix("11.0"))),
+            classification=PACKAGES_AND_TOOLING,
+            tooling_commits=[commits[0]],
+            segment=seg,
+        )
+        self.assertVerdict(r, "release", None)
+        self.assertEqual(r["message"], "alma9 changed (content changed): Packages")
+        self.assertEqual(r["lead"], SHA1)
+        self.assertTrue(any("is cleared" in d for d in r["details"]))
+
+    def test_tooling_before_the_package_bump_without_the_lead_rebuild_holds(self):
+        # What the check did before: the tag rebuilt, the tooling unlabelled.
+        r = judge(
+            build=build(C, D, **nix("11.0")),
+            counterfactual=cf("match", build(A, B, **nix("10.2"))),
+            classification=PACKAGES_AND_TOOLING,
+            tooling_commits=[tool(SHA1)],
+        )
+        self.assertVerdict(r, "held", "release-held")
+        self.assertIn("without the", r["message"])
+
+    def test_lead_rebuild_that_differs_holds(self):
+        commits = [tool(SHA1), pkg(SHA2)]
+        r = judge(
+            build=build(C, D),
+            counterfactual=cf("differ", build(E, F)),
+            classification=PACKAGES_AND_TOOLING,
+            tooling_commits=[commits[0]],
+            segment=rc.segment("alma9", commits),
+        )
+        self.assertVerdict(r, "held", "release-held")
+        self.assertIn("either the Build tooling", r["message"])
+
+    def test_tooling_after_the_package_bump_is_cleared_by_the_trail_rebuild(self):
+        commits = [pkg(SHA1), tool(SHA2)]
+        seg = rc.segment("alma9", commits)
+        self.assertEqual((seg["lead"], seg["trail"]), (None, SHA1))
+        r = judge(
+            build=build(C, D, **nix("11.0")),
+            counterfactual=cf("match", build(A, B, **nix("10.2"))),
+            classification=PACKAGES_AND_TOOLING,
+            tooling_commits=[commits[1]],
+            segment=seg,
+            trail={"verdict": "match", "rebuild": build(C, D, **nix("10.2"))},
+        )
+        self.assertVerdict(r, "release", None)
+        self.assertEqual(r["trail"], {"commit": SHA1, "verdict": "match"})
+
+    def test_tooling_after_the_package_bump_that_changed_the_image_holds(self):
+        commits = [pkg(SHA1), tool(SHA2)]
+        r = judge(
+            build=build(C, D),
+            counterfactual=cf("match"),
+            classification=PACKAGES_AND_TOOLING,
+            tooling_commits=[commits[1]],
+            segment=rc.segment("alma9", commits),
+            trail={"verdict": "differ", "rebuild": build(E, F)},
+        )
+        self.assertVerdict(r, "held", "release-held")
+        self.assertEqual(r["unlabelled"], [f"#7 ({SHA2[:12]})"])
+        self.assertTrue(any("changed alma9" in d for d in r["details"]))
+
+    def test_trail_rebuild_that_didnt_finish_holds(self):
+        commits = [pkg(SHA1), tool(SHA2)]
+        r = judge(
+            build=build(C, D),
+            counterfactual=cf("match"),
+            classification=PACKAGES_AND_TOOLING,
+            tooling_commits=[commits[1]],
+            segment=rc.segment("alma9", commits),
+            trail=cf("failed"),
+        )
+        self.assertVerdict(r, "held", "release-held")
+        self.assertIn("didn't finish", r["message"])
+
+    def test_trail_rebuild_on_other_runner_tools_holds(self):
+        commits = [pkg(SHA1), tool(SHA2)]
+        r = judge(
+            build=build(C, D),
+            counterfactual=cf("match"),
+            classification=PACKAGES_AND_TOOLING,
+            tooling_commits=[commits[1]],
+            segment=rc.segment("alma9", commits),
+            trail={"verdict": "match", "rebuild": build(C, D, image_version="20261201.1")},
+        )
+        self.assertVerdict(r, "held", "release-held")
+        self.assertIn("same runner tools", r["message"])
+
+    def test_tooling_both_sides_of_the_bump_releases(self):
+        commits = [tool(SHA1), pkg(SHA2), tool(SHA3, number=8)]
+        seg = rc.segment("alma9", commits)
+        self.assertEqual((seg["lead"], seg["trail"]), (SHA1, SHA2))
+        r = judge(
+            build=build(C, D),
+            counterfactual=cf("match"),
+            classification=PACKAGES_AND_TOOLING,
+            tooling_commits=[commits[0], commits[2]],
+            segment=seg,
+            trail={"verdict": "match", "rebuild": build(C, D)},
+        )
+        self.assertVerdict(r, "release", None)
+
+    def test_tooling_between_two_bumps_needs_the_label(self):
+        commits = [pkg(SHA1), tool(SHA2), pkg(SHA3)]
+        seg = rc.segment("alma9", commits)
+        self.assertEqual((seg["lead"], seg["trail"]), (None, None))
+        r = judge(
+            build=build(C, D),
+            counterfactual=cf("match"),
+            classification=PACKAGES_AND_TOOLING,
+            tooling_commits=[commits[1]],
+            segment=seg,
+        )
+        self.assertVerdict(r, "held", "release-held")
+
+    def test_labelled_pinned_tool_bump_isnt_held_by_parity(self):
+        # A QEMU bump labelled image-change-expected: main's build and the
+        # rebuild of the tag ran different QEMUs, from their own devbox.lock.
+        r = judge(
+            build=build(C, D, **nix("11.0")),
+            counterfactual=cf("match", build(A, B, **nix("10.2"))),
+            classification=TOOLING,
+            tooling_commits=[tool(SHA1, [rc.LABEL])],
+        )
+        self.assertVerdict(r, "release", None)
+
+    def test_ubuntu_tool_differing_still_holds(self):
+        ubuntu = {"qemu": "QEMU 8.2", "qemu_path": "/usr/bin/qemu-system-x86_64"}
+        r = judge(
+            build=build(C, D, **nix("11.0")), counterfactual=cf("match", build(A, B, **ubuntu)), classification=PACKAGES
+        )
+        self.assertVerdict(r, "held", "release-held")
+
+
+class SegmentTest(unittest.TestCase):
+    def test_no_change_rebuilds_the_tag(self):
+        self.assertEqual(rc.segment("alma9", [tool(SHA1)])["lead"], None)
+        self.assertEqual(rc.segment("alma9", [])["trail"], None)
+
+    def test_labelled_tooling_is_a_change(self):
+        seg = rc.segment("alma9", [tool(SHA1, [rc.LABEL]), pkg(SHA2)])
+        self.assertEqual((seg["lead"], seg["trail"]), (None, None))
+        seg = rc.segment("alma9", [tool(SHA1), tool(SHA2, [rc.LABEL])])
+        self.assertEqual(seg["lead"], SHA1)
+
+    def test_a_commit_with_both_is_a_change(self):
+        both = dict(tool(SHA2), input_images=["alma9"])
+        seg = rc.segment("alma9", [tool(SHA1), both, tool(SHA3)])
+        self.assertEqual((seg["lead"], seg["trail"]), (SHA1, SHA2))
+
+    def test_lead_is_the_commit_just_before_the_first_change(self):
+        neutral = {"sha": SHA2, "subject": "docs", "tooling_images": [], "input_images": [], "prs": []}
+        seg = rc.segment("alma9", [tool(SHA1), neutral, pkg(SHA3)])
+        self.assertEqual(seg["lead"], SHA2)
+        self.assertEqual([c["sha"] for c in seg["lead_tooling"]], [SHA1])
+
+    def test_another_images_change_isnt_this_ones(self):
+        seg = rc.segment("alma9", [tool(SHA1), pkg(SHA2, ("alma10",))])
+        self.assertEqual(seg["lead"], None)
+
+    def test_rebuild_targets(self):
+        commits = [tool(SHA1), pkg(SHA2), tool(SHA3)]
+        self.assertEqual(
+            rc.rebuild_targets(["alma9", "alma10"], commits, TAG),
+            [
+                {"image": "alma9", "ref": SHA1, "role": "lead"},
+                {"image": "alma9", "ref": SHA2, "role": "trail"},
+                {"image": "alma10", "ref": TAG, "role": "lead"},
+            ],
+        )
+
+    def test_parity_drops_only_what_devbox_pins(self):
+        a = dict(RUNNER, packer="1.14", **nix("10.2"))
+        b = dict(RUNNER, packer="1.15", deb_xfsprogs="6.9", **nix("11.0"))
+        self.assertEqual(rc.parity(a, b)["tools"], [("deb_xfsprogs", "missing", "6.9")])
+        self.assertIsNone(rc.parity(None, b))
+
 
 def verdicts(*vs: str) -> list[dict]:
     alerts = {"broken": "build-broken", "drift": "drift", "held": "release-held"}
@@ -313,6 +525,7 @@ class HelpersTest(unittest.TestCase):
     def test_job_kind(self):
         self.assertEqual(rc.job_kind("Build alma9"), ("build", "alma9"))
         self.assertEqual(rc.job_kind("Counterfactual / Rebuild alma10"), ("counterfactual", "alma10"))
+        self.assertEqual(rc.job_kind("Counterfactual / Rebuild alma9 trail"), ("trail", "alma9"))
         self.assertEqual(rc.job_kind("Counterfactual / Find the release"), ("other", None))
         self.assertEqual(rc.job_kind("Triage"), ("other", None))
 
@@ -320,7 +533,8 @@ class HelpersTest(unittest.TestCase):
         check = (ROOT / ".github" / "workflows" / "release-check.yml").read_text()
         rebuild = (ROOT / ".github" / "workflows" / "rebuild.yml").read_text()
         self.assertIn("name: Build ${{ matrix.image }}\n", check)
-        self.assertIn("name: Rebuild ${{ matrix.image }}\n", rebuild)
+        self.assertIn("name: Rebuild ${{ matrix.job }}\n", rebuild)
+        self.assertIn('job: (if .role == "lead" then .image else "\\(.image) trail" end)', rebuild)
 
     def test_runner_diff(self):
         self.assertIsNone(rc.runner_diff(None, RUNNER))
@@ -552,6 +766,25 @@ class CliTest(unittest.TestCase):
         out = self.decide(head, ["alma9"], "--shadow", "--approve", "")
         self.assertEqual((out["outcome"], out["release"]), ("release", True))
         self.assertEqual([i["verdict"] for i in out["images"]], ["release", "same"])
+
+    def test_tooling_then_package_releases_through_the_lead_rebuild(self):
+        tooling = self.repo.commit({"build.sh": "#!/bin/bash\n# new\n"})
+        head = self.repo.edit("rpms/alma9.lock", "bash-5.1.rpm", "bash-5.2.rpm")
+        self.snapshot(self.snapshots / "check-alma9", F, F)
+        self.snapshot(self.snapshots / "check-alma10", C, D)
+        commits = self.dir / "commits.json"
+        commits.write_text(json.dumps(self.run_script("commits", "--no-github", self.base_commit, head)))
+        out = self.run_script(
+            "differs",
+            *("--base-dir", str(self.base), "--base-tag", TAG, "--base-commit", self.base_commit, "--head", head),
+            *("--snapshots", str(self.snapshots), "--commits", str(commits)),
+        )
+        # alma10 is the release's: nothing to rebuild for it.
+        self.assertEqual(out["targets"], [{"image": "alma9", "ref": tooling, "role": "lead"}])
+        self.snapshot(self.counterfactual / "rebuild-alma9" / "rebuild", A, B)
+        result = self.decide(head, ["alma9"])
+        self.assertEqual([i["verdict"] for i in result["images"]], ["release", "same"])
+        self.assertEqual(result["images"][0]["lead"], tooling)
 
     def test_readme_change_that_changes_an_image_is_drift(self):
         head = self.repo.commit({"README.md": "new\n"})

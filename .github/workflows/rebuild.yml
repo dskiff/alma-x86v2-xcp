@@ -14,6 +14,11 @@ name: Rebuild release
 # matches puts the difference down to the repo. It reads each image's rebuild
 # snapshot (rebuild-<image>/rebuild/) and judges it itself, so it calls this
 # with report-only: a rebuild that differs is evidence there, not a failure.
+# It may also name commits on main after the tag (targets): one whose Build
+# tooling it wants to clear, built instead of the tag (role lead, still
+# rebuild-<image>), and one to compare with main's build (role trail,
+# rebuild-<image>-trail). Those are still compared with the release here,
+# for the report; the release check judges them.
 # The release's own assets are the reference: its .SHA256SUMS (the .vhd's
 # digest) and .evidence.tar.gz (the content digest and its manifests), so
 # scripts/repro/compare.py can say which paths differ when the bytes do.
@@ -40,8 +45,11 @@ on:
         description: Release tag to rebuild
         required: true
         type: string
-      images:
-        description: JSON list of the images to rebuild (default every image)
+      targets:
+        description: >-
+          JSON list of {image, ref, role} to build: ref the tag or a commit
+          SHA after it, role lead (rebuild-<image>) or trail
+          (rebuild-<image>-trail). Default: every image, from the tag.
         required: false
         type: string
       report-only:
@@ -79,6 +87,7 @@ jobs:
       # What the assets and the build evidence are named by: the tag, less
       # the pre/ a pre-release's tag starts with.
       version: ${{ steps.release.outputs.version }}
+      targets: ${{ steps.targets.outputs.targets }}
     steps:
       - name: Find the release
         id: release
@@ -101,9 +110,33 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#pre/}" >> "$GITHUB_OUTPUT"
 
+      # The builds: each a job name, the ref to check out and the artifact.
+      - name: List the builds
+        id: targets
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          TARGETS: ${{ inputs.targets }}
+        run: |
+          if [[ -z "${TARGETS}" ]]; then
+            TARGETS="$(jq -cn --arg tag "${TAG}" '["alma9", "alma10"] | map({image: ., ref: $tag, role: "lead"})')"
+          fi
+          targets="$(jq -c --arg tag "${TAG}" '
+            if type != "array" or length == 0 then error("targets must be a non-empty list") else . end
+            | map(
+                if (.image | test("^alma[0-9]+$")) and (.role == "lead" or .role == "trail")
+                  and (.ref == $tag or (.ref | test("^[0-9a-f]{40}$")))
+                then
+                  {image, role,
+                   ref: (if .ref == $tag then "refs/tags/\($tag)" else .ref end),
+                   job: (if .role == "lead" then .image else "\(.image) trail" end),
+                   artifact: (if .role == "lead" then "rebuild-\(.image)" else "rebuild-\(.image)-trail" end)}
+                else error("bad target: \(tojson)") end)' <<<"${TARGETS}")"
+          echo "${targets}" | jq .
+          echo "targets=${targets}" >> "$GITHUB_OUTPUT"
+
   rebuild:
     # scripts/release-check.py's failures parses this name (job_kind).
-    name: Rebuild ${{ matrix.image }}
+    name: Rebuild ${{ matrix.job }}
     needs: release
     runs-on: ubuntu-26.04
     timeout-minutes: 40
@@ -112,12 +145,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every image, unless the release check names the ones it needs.
-        image: ${{ fromJSON(inputs.images || '["alma9", "alma10"]') }}
+        # Every image from the tag, unless the release check names its builds.
+        include: ${{ fromJSON(needs.release.outputs.targets) }}
     env:
       IMAGE: ${{ matrix.image }}
       TAG: ${{ needs.release.outputs.tag }}
       VERSION: ${{ needs.release.outputs.version }}
+      REF: ${{ matrix.ref }}
+      JOB: ${{ matrix.job }}
     steps:
       # This workflow's commit, for the comparison scripts.
       - name: Checkout tools
@@ -126,12 +161,12 @@ jobs:
           persist-credentials: false
           path: tools
 
-      # The release's commit, for the build.
+      # The release's commit (or the release check's target), for the build.
       - name: Checkout release
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: refs/tags/${{ needs.release.outputs.tag }}
+          ref: ${{ matrix.ref }}
           path: src
 
       # The Packer version and plugins come from the release's own
@@ -205,9 +240,13 @@ jobs:
             >"${RUNNER_TEMP}/report.md" || status=$?
           cat "${RUNNER_TEMP}/report.md"
           {
-            echo "## ${IMAGE}"
+            echo "## ${JOB}"
             echo
-            echo "A is ${TAG} as published, B today's rebuild of it."
+            if [[ "${REF}" == "refs/tags/${TAG}" ]]; then
+              echo "A is ${TAG} as published, B today's rebuild of it."
+            else
+              echo "A is ${TAG} as published, B today's build of ${REF}, a later commit the release check asked for."
+            fi
             echo
             echo "Runner, release (<) and rebuild (>):"
             echo
@@ -231,7 +270,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: rebuild-${{ matrix.image }}
+          name: ${{ matrix.artifact }}
           path: ${{ runner.temp }}/snapshots/
           retention-days: 30
           if-no-files-found: ignore

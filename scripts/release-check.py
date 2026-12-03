@@ -6,9 +6,13 @@ image from main's head and compares it with the latest full release. This
 script does everything after the builds:
 
   release-check.py differs --base-dir DIR --base-tag TAG --base-commit SHA --head SHA --snapshots DIR
+                           [--commits FILE]
       The images the counterfactual has to rebuild: those whose build
       finished with a .vhd other than the release's, unless main's head is
-      the release's own commit. Prints JSON {"images": [...]}.
+      the release's own commit. Prints JSON {"images": [...], "targets":
+      [...]}: targets are rebuild.yml's, each image's lead rebuild (the tag,
+      or the commit before its first change) and its trail rebuild, if any
+      (see segment).
 
   release-check.py commits [--no-github] BASE HEAD > commits.json
       Main's commits since the release (first parent, oldest first), each
@@ -56,13 +60,23 @@ The verdict for one image, in order:
            enough to release on its own: the rebuild of the tag didn't
            finish, or used main's setup-build (changed since the tag) and
            differs, so nothing can be attributed; main's build and the
-           rebuild ran with different runner tools; Build tooling changed
-           without image-change-expected on its pull request (or no commit
-           since the tag changed it, so the label can't be checked); or only
-           the disk layout changed (the content digest is the release's),
-           which releases only through labelled Build tooling.
+           rebuild ran with different runner tools (other than the ones the
+           repo pins); Build tooling that no rebuild cleared changed without
+           image-change-expected on its pull request (or no commit since the
+           tag changed it, so the label can't be checked); or only the disk
+           layout changed (the content digest is the release's), which
+           releases only through labelled Build tooling.
   release  it differs because of a reviewed change that releases: Packages,
            Installer ISO, Image definition, or labelled Build tooling.
+
+Build tooling is meant to leave the image as it is, and needs the label only
+when it doesn't. Unlabelled Build tooling merged before an image's first
+change since the release, or after its last, is checked by a rebuild rather
+than the label (segment): the counterfactual then rebuilds the commit before
+the first change instead of the tag, and the last change is rebuilt too, to
+compare with main's build. A rebuild that gives the expected bytes clears
+that tooling, on today's runner. If the lead rebuild differs, the tooling and
+the runner can't be told apart: held.
 
 The run's outcome is the strictest of its images': a broken build releases
 nothing; drift holds everything (every release carries every image); held
@@ -121,6 +135,18 @@ FINGERPRINT = re.compile(r"<!-- release-check:fingerprint=([0-9a-z]+) -->")
 # from host to host within one runner image, even within one run, so they're
 # context.
 TOOL_KEYS = re.compile(r"^(image_os|image_version|qemu.*|mkfs_xfs.*|lvm.*|packer|deb_.*)$")
+# The tools devbox.lock pins (setup-build installs them from /nix/store), by
+# runner-info.sh key, and the *_path keys that say where each came from.
+PINNED_PATHS = {
+    "qemu": ("qemu_path", "qemu_img_path"),
+    "xfsprogs": ("mkfs_xfs_path",),
+    "lvm2": ("lvm_path",),
+}
+PINNED_TOOLS = {
+    **{k: "qemu" for k in ("qemu", "qemu_img", "qemu_path", "qemu_img_path")},
+    **{k: "xfsprogs" for k in ("mkfs_xfs", "mkfs_xfs_path")},
+    **{k: "lvm2" for k in ("lvm", "lvm_path")},
+}
 
 # Causes a failed job's log can name, instead of a bare red X. Matched after
 # dropping the lines that aren't the job's own output (see log_lines): the
@@ -228,15 +254,25 @@ def needs_counterfactual(build: dict | None, base: dict, same_commit: bool) -> b
 
 
 def read_counterfactual(directory: Path, image: str, base: dict) -> dict:
-    """Today's rebuild of the release's tag (rebuild.yml's snapshot), against what the release published.
+    """Today's rebuild of the release's tag, or of the lead commit (rebuild.yml's snapshot), against what the
+    release published.
 
     snapshot.sh only completes for a finished build, so a missing snapshot is
     a rebuild that didn't finish.
     """
-    rebuild = read_snapshot(directory / f"rebuild-{image}" / "rebuild")
+    return read_rebuild(directory / f"rebuild-{image}", base["vhd_sha256"])
+
+
+def read_trail(directory: Path, image: str, build: dict) -> dict:
+    """Today's rebuild of image's last change (the trail commit), against main's build of it."""
+    return read_rebuild(directory / f"rebuild-{image}-trail", build["vhd_sha256"])
+
+
+def read_rebuild(artifact: Path, vhd_sha256: str) -> dict:
+    rebuild = read_snapshot(artifact / "rebuild")
     if rebuild is None:
         return {"verdict": "failed", "rebuild": None}
-    return {"verdict": "match" if rebuild["vhd_sha256"] == base["vhd_sha256"] else "differ", "rebuild": rebuild}
+    return {"verdict": "match" if rebuild["vhd_sha256"] == vhd_sha256 else "differ", "rebuild": rebuild}
 
 
 def runner_diff(a: dict | None, b: dict | None) -> dict | None:
@@ -245,6 +281,30 @@ def runner_diff(a: dict | None, b: dict | None) -> dict | None:
         return None
     diff = [(k, a.get(k, "missing"), b.get(k, "missing")) for k in dict.fromkeys([*a, *b]) if a.get(k) != b.get(k)]
     return {"tools": [d for d in diff if TOOL_KEYS.match(d[0])], "host": [d for d in diff if not TOOL_KEYS.match(d[0])]}
+
+
+def parity(a: dict | None, b: dict | None) -> dict | None:
+    """runner_diff for two builds of different commits in one run: less the tools the repo itself pins.
+
+    Packer always comes from devbox.json, and a tool whose path is in
+    /nix/store on both sides from devbox.lock. When those differ, a commit
+    between the two changed the pin: Build tooling, which the label rule and
+    the lead and trail rebuilds account for. What's left is the runner's.
+    """
+    diff = runner_diff(a, b)
+    if diff is None:
+        return None
+    assert a is not None and b is not None
+
+    def pinned(key: str) -> bool:
+        if key == "packer":
+            return True
+        tool = PINNED_TOOLS.get(key)
+        return tool is not None and all(
+            r.get(p, "").startswith("/nix/store/") for r in (a, b) for p in PINNED_PATHS[tool]
+        )
+
+    return {"tools": [d for d in diff["tools"] if not pinned(d[0])], "host": diff["host"]}
 
 
 def drift_kind(content_differs: bool, diff: dict | None) -> str:
@@ -282,6 +342,58 @@ def describe_commit(c: dict) -> str:
     return f"{c['sha'][:12]} ({c.get('subject', '')})"
 
 
+def segment(image: str, commits: list[dict]) -> dict:
+    """Where the counterfactual rebuilds image, from the commits since the release (oldest first).
+
+    The commits that can explain a change ("changes") are those that touched
+    one of image's release classes, and Build tooling labelled
+    image-change-expected. Unlabelled Build tooling is meant to leave the
+    image as it is, and Renovate lands it beside package bumps in any order,
+    so a rebuild proves that where it can:
+
+      lead   Unlabelled Build tooling before the first change: rebuild the
+             commit just before that change, not the tag. If it still gives
+             the release's bytes, that tooling is cleared, on today's runner.
+      trail  Unlabelled Build tooling after the last change: also rebuild the
+             last change. If it gives main's bytes, that tooling is cleared.
+
+    Unlabelled Build tooling between two changes, or in a change's own
+    commit, isn't split off: it needs the label. With no change at all, or no
+    tooling around the changes, the tag alone is rebuilt.
+    """
+
+    def tooling(c: dict) -> bool:
+        return image in c["tooling_images"] and image not in c.get("input_images", []) and not labelled(c)
+
+    changes = [
+        n
+        for n, c in enumerate(commits)
+        if image in c.get("input_images", []) or (image in c["tooling_images"] and labelled(c))
+    ]
+    out = {"lead": None, "lead_tooling": [], "trail": None, "trail_tooling": []}
+    if not changes:
+        return out
+    first, last = changes[0], changes[-1]
+    lead = [c for c in commits[:first] if tooling(c)]
+    if lead:
+        out["lead"], out["lead_tooling"] = commits[first - 1]["sha"], lead
+    trail = [c for c in commits[last + 1 :] if tooling(c)]
+    if trail:
+        out["trail"], out["trail_tooling"] = commits[last]["sha"], trail
+    return out
+
+
+def rebuild_targets(images: list[str], commits: list[dict], tag: str) -> list[dict]:
+    """rebuild.yml's targets for the images that differ: the lead rebuild of each, and its trail rebuild if any."""
+    out = []
+    for image in images:
+        seg = segment(image, commits)
+        out.append({"image": image, "ref": seg["lead"] or tag, "role": "lead"})
+        if seg["trail"]:
+            out.append({"image": image, "ref": seg["trail"], "role": "trail"})
+    return out
+
+
 def judge(
     image: str,
     *,
@@ -295,13 +407,18 @@ def judge(
     tooling_commits: list[dict],
     failures: list[dict],
     titles: dict[str, str],
+    segment: dict | None = None,
+    trail: dict | None = None,
 ) -> dict:
     """One image's verdict, with what it rests on.
 
     classification is this image's entry of release-inputs.py classify;
     all_classes every image's, for the suspects of an unexplained drift.
-    counterfactual is read_counterfactual's, or None when it wasn't needed.
+    counterfactual is read_counterfactual's, or None when it wasn't needed:
+    the rebuild of segment's lead commit when it has one, else of the tag.
+    trail is read_trail's, when segment has a trail commit.
     """
+    segment = segment or {"lead": None, "lead_tooling": [], "trail": None, "trail_tooling": []}
     classes = classification["classes"]
     rule = classification["rule"]
     out = {
@@ -420,7 +537,17 @@ def judge(
             )
         return verdict("drift", "drift", ALL_CHECKED, f"{image} differs from {tag} ({what_differs}), but {why}")
 
-    # From here a reviewed change may explain it, if the tag still rebuilds.
+    # From here a reviewed change may explain it, if the rebuild still gives
+    # the release's bytes. That rebuild is the tag's, or with Build tooling
+    # before the first change, the commit just before that change (segment).
+    lead = segment["lead"]
+    rebuilt = tag if lead is None else f"{lead[:12]}"
+    if lead is not None:
+        out["lead"] = lead
+        out["details"].append(
+            f"Rebuilt {lead[:12]}, the commit before {image}'s first change since {tag}, rather than {tag}: "
+            f"it has the Build tooling of {', '.join(describe_commit(c) for c in segment['lead_tooling'])}"
+        )
     setup_build = [p for paths in classes.values() for p in paths if p.startswith(SETUP_BUILD)]
     if counterfactual["verdict"] == "failed":
         why_cf = causes("counterfactual")
@@ -429,12 +556,22 @@ def judge(
             "held",
             "release-held",
             {"build-broken", "release-held"},
-            f"{image} differs from {tag} ({what_differs}), but today's rebuild of {tag} didn't finish, "
+            f"{image} differs from {tag} ({what_differs}), but today's rebuild of {rebuilt} didn't finish, "
             "so the difference can't be attributed" + (f": {why_cf[0]}" if why_cf else ""),
         )
     if counterfactual["verdict"] == "differ":
         diff = runner_diff(base["runner"], rebuild["runner"])
         runner_lines(diff, "the release's build", "today's rebuild")
+        if lead is not None:
+            # Its tooling, or the runner and upstream: one rebuild can't say which.
+            return verdict(
+                "held",
+                "release-held",
+                {"build-broken", "release-held"},
+                f"{image} differs from {tag} ({what_differs}), and so does today's rebuild of {rebuilt}, the "
+                f"commit before its first change: either the Build tooling before it changed {image}, or the "
+                "runner or upstream moved, so the difference can't be attributed",
+            )
         if setup_build:
             out["details"].append(f"setup-build changed since {tag}: {', '.join(setup_build)}")
             return verdict(
@@ -453,19 +590,65 @@ def judge(
             f"the runner or upstream moved ({out['drift_kind']})",
         )
 
-    # The tag still rebuilds to its bytes on the rebuild's runner. That clears
-    # the runner main's build ran on only if its tools were the same.
-    parity = runner_diff(build["runner"], rebuild["runner"])
-    if parity is None or parity["tools"]:
-        runner_lines(parity, "main's build", "today's rebuild")
+    # The rebuild still gives the release's bytes on its runner. That clears
+    # the runner main's build ran on only if the runner's own tools were the
+    # same (the ones the repo pins are its Build tooling, judged below).
+    proven = {c["sha"] for c in segment["lead_tooling"]}
+    if lead is not None:
+        out["details"].append(f"Today's rebuild of {rebuilt} still gives {tag}'s bytes: that Build tooling is cleared")
+    diff = parity(build["runner"], rebuild["runner"])
+    if diff is None or diff["tools"]:
+        runner_lines(diff, "main's build", f"today's rebuild of {rebuilt}")
         return verdict(
             "held",
             "release-held",
             {"build-broken", "release-held"},
-            f"{image} differs from {tag} ({what_differs}), but main's build and today's rebuild of {tag} "
+            f"{image} differs from {tag} ({what_differs}), but main's build and today's rebuild of {rebuilt} "
             "didn't run with the same runner tools, so the rebuild doesn't clear the runner",
         )
 
+    # Build tooling after the last change: cleared if the last change, rebuilt
+    # today, gives main's bytes.
+    if segment["trail"] is not None:
+        last = segment["trail"][:12]
+        after = ", ".join(describe_commit(c) for c in segment["trail_tooling"])
+        if trail is None or trail["verdict"] == "failed":
+            why_cf = causes("trail")
+            out["details"] += why_cf
+            return verdict(
+                "held",
+                "release-held",
+                {"build-broken", "release-held"},
+                f"{image} differs from {tag} ({what_differs}), but today's rebuild of {last}, its last change, "
+                f"didn't finish, so the Build tooling after it ({after}) can't be cleared"
+                + (f": {why_cf[0]}" if why_cf else ""),
+            )
+        out["trail"] = {"commit": segment["trail"], "verdict": trail["verdict"]}
+        diff = parity(build["runner"], trail["rebuild"]["runner"])
+        if diff is None or diff["tools"]:
+            runner_lines(diff, "main's build", f"today's rebuild of {last}")
+            return verdict(
+                "held",
+                "release-held",
+                {"build-broken", "release-held"},
+                f"{image} differs from {tag} ({what_differs}), but main's build and today's rebuild of {last}, "
+                "its last change, didn't run with the same runner tools, so the Build tooling after it can't be "
+                "cleared",
+            )
+        if trail["verdict"] == "match":
+            proven |= {c["sha"] for c in segment["trail_tooling"]}
+            out["details"].append(
+                f"Today's rebuild of {last}, {image}'s last change, gives main's bytes: the Build tooling after it "
+                f"({after}) is cleared"
+            )
+        else:
+            out["details"].append(
+                f"Today's rebuild of {last}, {image}'s last change, doesn't give main's bytes: the Build tooling "
+                f"after it ({after}) changed {image}"
+            )
+
+    remaining = [c for c in tooling_commits if c["sha"] not in proven]
+    tooling_labelled = False
     if rule == "hold":
         if not tooling_commits:
             return verdict(
@@ -475,7 +658,7 @@ def judge(
                 f"{image} differs from {tag} ({what_differs}), and Build tooling changed since {tag}, but no commit "
                 f"changed it for {image} on its own, so the {LABEL} label can't be checked",
             )
-        unlabelled = [c for c in tooling_commits if not labelled(c)]
+        unlabelled = [c for c in remaining if not labelled(c)]
         if unlabelled:
             out["unlabelled"] = [describe_commit(c) for c in unlabelled]
             for c in unlabelled:
@@ -486,18 +669,21 @@ def judge(
                 ALL_CHECKED,
                 f"{image} differs from {tag} ({what_differs}), and Build tooling changed without the {LABEL} label",
             )
-    elif not content_differs:
-        # rule == "release": the layout alone moved, as a side effect. Only a
-        # labelled Build tooling change releases a layout-only change.
+        tooling_labelled = bool(remaining)
+    # Cleared Build tooling isn't what explains the change.
+    explained = ", ".join(titles.get(c, c) for c in classes if c != "tooling" or remaining) or out["class_titles"]
+    if not content_differs and not tooling_labelled:
+        # The layout alone moved, as a side effect. Only a labelled Build
+        # tooling change releases a layout-only change.
         return verdict(
             "held",
             "release-held",
             ALL_CHECKED,
-            f"{image} differs from {tag} in its disk layout only ({out['class_titles']} changed): "
+            f"{image} differs from {tag} in its disk layout only ({explained} changed): "
             "the same content isn't a release on its own",
         )
-    message = f"{image} changed ({what_differs}): {out['class_titles']}"
-    if rule == "hold":
+    message = f"{image} changed ({what_differs}): {explained}"
+    if tooling_labelled:
         message += f", Build tooling labelled {LABEL}"
     return verdict("release", None, ALL_CHECKED, message)
 
@@ -589,6 +775,10 @@ def summary(result: dict) -> str:
         vhd = "?" if ch is None else ("differs" if ch["vhd"] else "same")
         content = "?" if ch is None else ("differs" if ch["content"] else "same")
         cf = i["counterfactual"] or "not needed"
+        if i.get("lead"):
+            cf += f" (rebuilt `{i['lead'][:12]}`)"
+        if i.get("trail"):
+            cf += f"; last change `{i['trail']['commit'][:12]}`: {i['trail']['verdict']}"
         lines.append(f"| {i['image']} | **{i['verdict']}** | {vhd} | {content} | {cf} | {i['class_titles']} |")
     lines.append("")
     for i in result["images"]:
@@ -754,6 +944,9 @@ def commits_since(repo: Path, base: str, head: str, github: str | None) -> list[
         parent = parents.split()[0]
         images = release_inputs.classify(table, repo, parent, sha)["images"]
         tooling = [i for i, r in images.items() if "tooling" in r["classes"]]
+        # The images whose release classes (Packages, Installer ISO, Image
+        # definition) it changed: what segment() splits the range at.
+        inputs = [i for i, r in images.items() if any(table.classes[c]["rule"] == "release" for c in r["classes"])]
         prs = None
         if github:
             pulls = gh("GET", f"repos/{github}/commits/{sha}/pulls?per_page=100")
@@ -762,7 +955,7 @@ def commits_since(repo: Path, base: str, head: str, github: str | None) -> list[
                 for p in pulls
                 if p.get("merged_at")
             ]
-        commits.append({"sha": sha, "subject": subject, "tooling_images": tooling, "prs": prs})
+        commits.append({"sha": sha, "subject": subject, "tooling_images": tooling, "input_images": inputs, "prs": prs})
     return commits
 
 
@@ -782,12 +975,12 @@ def match_cause(log: str) -> str | None:
 # The job names in release-check.yml ("Build <image>") and rebuild.yml
 # ("Rebuild <image>", called as "Counterfactual / Rebuild <image>").
 BUILD_JOB = re.compile(r"^Build (alma[0-9]+)$")
-REBUILD_JOB = re.compile(r"\bRebuild (alma[0-9]+)$")
+REBUILD_JOB = re.compile(r"\bRebuild (alma[0-9]+)( trail)?$")
 
 
 def job_kind(name: str) -> tuple[str, str | None]:
     if m := REBUILD_JOB.search(name):
-        return "counterfactual", m.group(1)
+        return "trail" if m.group(2) else "counterfactual", m.group(1)
     if m := BUILD_JOB.match(name):
         return "build", m.group(1)
     return "other", None
@@ -842,11 +1035,14 @@ def cmd_decide(args: argparse.Namespace) -> int:
         if build is None and not any(f["kind"] == "build" and f.get("image") == image for f in failures):
             # The job didn't fail, so the snapshot is missing on the check's side.
             fail(f"no snapshot of {image}, though its build didn't fail: a download failed?")
-        cf = None
+        cf = trail = None
+        seg = segment(image, commits)
         if needs_counterfactual(build, base[image], same_commit):
             if image not in rebuilt:
                 fail(f"{image} needs a rebuild of {args.base_tag}, but triage didn't ask for one")
             cf = read_counterfactual(args.counterfactual, image, base[image])
+            if seg["trail"]:
+                trail = read_trail(args.counterfactual, image, build)
         result = judge(
             image,
             tag=args.base_tag,
@@ -859,6 +1055,8 @@ def cmd_decide(args: argparse.Namespace) -> int:
             tooling_commits=[c for c in commits if image in c["tooling_images"]],
             failures=failures,
             titles=titles,
+            segment=seg,
+            trail=trail,
         )
         if result["verdict"] not in ("same", "broken"):
             result["ledger"] = ledger_bracket(image, base[image]["vhd_sha256"], commits, ledger)
@@ -918,6 +1116,7 @@ def main() -> int:
     d.add_argument("--base-commit", required=True)
     d.add_argument("--head", required=True)
     d.add_argument("--snapshots", type=Path, required=True)
+    d.add_argument("--commits", type=Path, help="release-check.py commits BASE HEAD, for the lead and trail rebuilds")
 
     c = sub.add_parser("commits")
     c.add_argument("--no-github", action="store_true", help="don't look up pull requests")
@@ -970,7 +1169,9 @@ def main() -> int:
             for i in table.images
             if i in base and needs_counterfactual(read_snapshot(args.snapshots / f"check-{i}"), base[i], same_commit)
         ]
-        json.dump({"images": out}, sys.stdout)
+        commits = json.loads(args.commits.read_text()) if args.commits else []
+        targets = rebuild_targets(out, commits, args.base_tag)
+        json.dump({"images": out, "targets": targets}, sys.stdout)
         print()
     elif args.cmd == "commits":
         github = None if args.no_github else (repo or fail("set GH_REPO, or pass --no-github"))

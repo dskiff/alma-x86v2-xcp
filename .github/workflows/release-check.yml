@@ -14,6 +14,12 @@ name: Release check
 #     that changed since the tag, nothing can be attributed (held); and when
 #     the tag still rebuilds but the table says nothing that can change the
 #     image changed, it's drift whose suspect is a misclassified path.
+#   - Unlabelled Build tooling (a tool bump that should change nothing)
+#     merged before the image's first change since the tag: the
+#     counterfactual rebuilds the commit just before that change instead,
+#     with that tooling, so a match clears it. Unlabelled Build tooling after
+#     the last change: that change is rebuilt too, and clears it if it gives
+#     main's bytes. scripts/release-check.py's segment says which commits.
 #
 # scripts/release-check.py holds the rules and says what each outcome means.
 # Drift, a held release and a broken build each keep one GitHub issue open
@@ -218,6 +224,7 @@ jobs:
       contents: read # check out the repo
     outputs:
       images: ${{ steps.differs.outputs.images }}
+      targets: ${{ steps.differs.outputs.targets }}
       needed: ${{ steps.differs.outputs.needed }}
     steps:
       - name: Checkout
@@ -246,16 +253,23 @@ jobs:
           BASE_COMMIT: ${{ needs.plan.outputs.base-commit }}
         run: |
           mkdir -p "${RUNNER_TEMP}/snapshots"
-          images="$(python3 scripts/release-check.py differs \
+          differs="$(python3 scripts/release-check.py differs \
             --base-dir "${RUNNER_TEMP}/plan/base" --base-tag "${TAG}" --base-commit "${BASE_COMMIT}" \
-            --head "${GITHUB_SHA}" --snapshots "${RUNNER_TEMP}/snapshots" | jq -c .images)"
+            --head "${GITHUB_SHA}" --snapshots "${RUNNER_TEMP}/snapshots" \
+            --commits "${RUNNER_TEMP}/plan/commits.json")"
+          images="$(jq -c .images <<<"${differs}")"
+          targets="$(jq -c .targets <<<"${differs}")"
           echo "Differ from ${TAG}: ${images}"
+          echo "Rebuilds: ${targets}"
           {
             echo "images=${images}"
+            echo "targets=${targets}"
             echo "needed=$([[ "${images}" != "[]" ]] && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
 
-  # The release's tag, rebuilt on today's runner, for the images that differ.
+  # The release's tag, rebuilt on today's runner, for the images that differ;
+  # or the commits around Build tooling that a rebuild can clear (triage's
+  # targets).
   counterfactual:
     name: Counterfactual
     needs: [plan, triage]
@@ -267,7 +281,7 @@ jobs:
     uses: ./.github/workflows/rebuild.yml # zizmor: ignore[self-repository]
     with:
       tag: ${{ needs.plan.outputs.tag }}
-      images: ${{ needs.triage.outputs.images }}
+      targets: ${{ needs.triage.outputs.targets }}
       # A rebuild that differs is evidence for decide, not a failed run.
       report-only: true
 
