@@ -41,41 +41,90 @@ defaults:
 
 jobs:
   # Whether to lock at all: only a branch of this repository can be pushed
-  # to, and a head that is this workflow's own lock commit needs nothing.
+  # to, and a head whose lockfiles are already a lock run's output for the
+  # same inputs needs nothing.
   guard:
     name: Guard
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      contents: read # read the head commit
+      actions: read # read the named lock run and its artifacts
+      contents: read # read the head commit and its lockfiles
     outputs:
       lock: ${{ steps.guard.outputs.lock }}
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      HEAD_REF: ${{ github.head_ref }}
       EVENT: ${{ github.event_name }}
-      APP_SLUG: ${{ vars.RPM_LOCK_APP_SLUG }}
+      # The matrix's images: keep in sync.
+      IMAGES: alma9 alma10
       GH_TOKEN: ${{ github.token }}
     steps:
-      # RPM lock push makes its commits through the API as the App, so
-      # GitHub signs them as the App's bot: nobody else can make a commit
-      # that is both. It must also change rpms/*.lock and nothing else. A
-      # manual run always locks, and without RPM_LOCK_APP_SLUG nothing is
-      # skipped.
-      - name: Is the head this workflow's lock commit?
+      # The builds are skipped only when the head checks out as a lock
+      # commit by content, not by who made it: it has one parent and changes
+      # only rpms/*.lock; its RPM-Lock-Run trailer names a run of this
+      # workflow on this branch; nothing between that run's commit and the
+      # head's parent changed a lock input; and every image's lockfile at
+      # the head is byte for byte that run's artifact. A commit that only
+      # pretends to be one, or one that locked some images only, gets the
+      # builds. A manual run always builds.
+      - name: Is the head a lock commit?
         id: guard
         run: |
-          lock=true
-          if [[ "${EVENT}" == pull_request && -n "${APP_SLUG}" ]]; then
-            commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}")"
-            if jq -e --arg bot "${APP_SLUG}[bot]" '
-                .author.login == $bot
-                and .commit.verification.verified == true
-                and (.files | length) > 0
-                and all(.files[]; .filename | test("^rpms/[a-z0-9]+\\.lock$"))' <<<"${commit}" >/dev/null; then
-              echo "${HEAD_SHA} is the RPM lock workflow's own commit; nothing to lock."
-              lock=false
+          # This workflow's on.pull_request.paths: keep in sync, with
+          # rpm-lock-push.yml's.
+          is_input() {
+            case "$1" in
+              .github/workflows/rpm-lock.yml | http/* | rpms/* | scripts/cis-scan.sh | scripts/rpm-lock.py) return 0 ;;
+              */*) return 1 ;;
+              *.pkr.hcl) return 0 ;;
+            esac
+            return 1
+          }
+          is_lock_commit() {
+            local repo="repos/${GITHUB_REPOSITORY}" commit run_id run parent compare sha files image ids zip want have
+            commit="$(gh api "${repo}/commits/${HEAD_SHA}")" || return 1
+            jq -e '(.parents | length) == 1 and (.files | length) > 0 and (.files | length) < 300
+                and all(.files[]; .filename | test("^rpms/[a-z0-9]+\\.lock$"))' <<<"${commit}" >/dev/null || return 1
+            run_id="$(jq -r .commit.message <<<"${commit}" | sed -n 's/^RPM-Lock-Run: \([0-9]\{1,20\}\)$/\1/p' | tail -n1)"
+            [[ -n "${run_id}" ]] || return 1
+            run="$(gh api "${repo}/actions/runs/${run_id}")" || return 1
+            jq -e --arg repo "${GITHUB_REPOSITORY}" --arg branch "${HEAD_REF}" '
+                .path == ".github/workflows/rpm-lock.yml"
+                and .head_repository.full_name == $repo
+                and .head_branch == $branch' <<<"${run}" >/dev/null || return 1
+            parent="$(jq -r '.parents[0].sha' <<<"${commit}")"
+            if [[ "$(jq -r .head_sha <<<"${run}")" != "${parent}" ]]; then
+              compare="$(gh api "${repo}/compare/$(jq -r .head_sha <<<"${run}")...${parent}")" || return 1
+              jq -e '.status == "ahead" and .total_commits <= 250' <<<"${compare}" >/dev/null || return 1
+              for sha in $(jq -r '.commits[].sha' <<<"${compare}"); do
+                files="$(gh api "${repo}/commits/${sha}?per_page=300" --jq '[.files[].filename]')" || return 1
+                [[ "$(jq length <<<"${files}")" -lt 300 ]] || return 1
+                while read -r file; do
+                  if is_input "${file}"; then
+                    echo "${sha} changed ${file} after run ${run_id}'s commit."
+                    return 1
+                  fi
+                done < <(jq -r '.[]' <<<"${files}")
+              done
             fi
+            zip="$(mktemp)"
+            for image in ${IMAGES}; do
+              ids="$(gh api "${repo}/actions/runs/${run_id}/artifacts?name=lock-${image}" --jq '[.artifacts[] | select(.expired | not) | .id] | join(" ")')" || return 1
+              read -ra ids <<<"${ids}"
+              [[ ${#ids[@]} -eq 1 ]] || { echo "Run ${run_id} has no single lockfile for ${image}."; return 1; }
+              gh api "${repo}/actions/artifacts/${ids[0]}/zip" >"${zip}" || return 1
+              [[ "$(unzip -Z1 "${zip}")" == "${image}.lock" ]] || return 1
+              want="$(unzip -p "${zip}" "${image}.lock" | git hash-object --no-filters --stdin)"
+              have="$(gh api "${repo}/contents/rpms/${image}.lock?ref=${HEAD_SHA}" --jq 'select(.type == "file") | .sha')" || return 1
+              [[ -n "${have}" && "${want}" == "${have}" ]] || { echo "rpms/${image}.lock isn't run ${run_id}'s."; return 1; }
+            done
+          }
+          lock=true
+          if [[ "${EVENT}" == pull_request ]] && is_lock_commit; then
+            echo "${HEAD_SHA} holds the lockfiles RPM lock run wrote for these inputs; nothing to lock."
+            lock=false
           fi
           echo "lock=${lock}" >> "$GITHUB_OUTPUT"
 

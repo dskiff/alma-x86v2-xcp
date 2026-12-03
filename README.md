@@ -122,7 +122,10 @@ so a workflow added or changed on a branch can't read it. It reads the
 branch and the lockfiles only through the API, checks the lockfiles' format
 and that their repositories are the branch's `rpms/<image>.repos`, and
 commits through the API, so GitHub signs the commit as the App's bot. A lock
-commit, like any push, dismisses the PR's approvals.
+commit, like any push, dismisses the PR's approvals. On the lock commit, RPM
+lock skips its builds only if the head's lockfiles are byte for byte the
+named lock run's, for the same inputs; a lock that covered only some images
+builds again, so the failed image shows on the PR.
 
 Setting the App up, once, in this order (the environment must exist, limited
 to `main`, before the workflow that names it is merged: a job naming a
@@ -141,9 +144,8 @@ missing environment creates it, unrestricted):
    list.
 4. Generate a private key for it. In the `rpm-lock` environment, add the
    PEM as the secret `RPM_LOCK_APP_PRIVATE_KEY` and the App's Client ID as
-   the variable `RPM_LOCK_APP_CLIENT_ID`. Add the App's slug (the last part
-   of its public page's URL) as the repository variable `RPM_LOCK_APP_SLUG`:
-   RPM lock's guard, which has no environment, reads it too.
+   the variable `RPM_LOCK_APP_CLIENT_ID`, and the App's slug (the last part
+   of its public page's URL) as the variable `RPM_LOCK_APP_SLUG`.
 5. If an Actions policy limits who can trigger workflows, add the App's bot
    (`<slug>[bot]`) to its allowed actors, as for Renovate.
 
