@@ -136,7 +136,7 @@ class Table:
             e = Entry(
                 index=n,
                 globs=list(raw["globs"]),
-                cls=raw["class"],
+                cls=raw["default-class"],
                 images=list(raw.get("images", images)),
                 lines=[(re.compile(r["match"]), r["class"]) for r in raw.get("lines", [])],
             )
@@ -210,7 +210,7 @@ def path_classes(table: Table, repo: Path, base: str, head: str, path: str) -> d
             new = [e.cls]
         else:
             lines = changed_lines(repo, base, head, path)
-            # No line changed (a mode change, or a binary file): the entry's class.
+            # No line changed (a mode change, or a binary file): the default class.
             new = [next((c for r, c in e.lines if r.search(line)), e.cls) for line in lines] or [e.cls]
         classes += [c for c in dict.fromkeys(new) if c not in classes]
     return {"path": path, "classes": classes, "images": images, "unclassified": False}

@@ -276,13 +276,13 @@ description = ""
         self.write_table("""
 [[paths]]
 globs = ["release/**", "README.md", "*.pkr.hcl", "rpms/**"]
-class = "not-input"
+default-class = "not-input"
 [[paths]]
 globs = ["README.md"]
-class = "tooling"
+default-class = "tooling"
 [[paths]]
 globs = ["nothing/**"]
-class = "tooling"
+default-class = "tooling"
 """)
         result = self.repo.run("check")
         self.assertEqual(result.returncode, 1)
@@ -294,7 +294,7 @@ class = "tooling"
         self.write_table("""
 [[paths]]
 globs = ["**"]
-class = "nope"
+default-class = "nope"
 """)
         result = self.repo.run("check")
         self.assertEqual(result.returncode, 1)

@@ -66,16 +66,18 @@ rule = "drift"
 description = "The build host and upstream: never a reviewed change."
 
 # Each entry: globs (* within a path segment, ** across them; {image} expands
-# to each image and scopes the entry to it), class, optional images (default
-# all, or the {image} the glob names) and optional lines: per changed line,
-# the first regex that matches decides its class; other lines take the
-# entry's class.
+# to each image and scopes the entry to it), default-class, optional images
+# (default all, or the {image} the glob names) and optional lines. An entry
+# isn't owned by a class: with lines, each changed line takes the class of
+# the first regex it matches, and only lines that match none (or a change
+# with no lines, such as a mode change) take default-class. The file then
+# counts as every class its changed lines gave.
 
 ## Packages and installer ISO, split from their files line by line
 
 [[paths]]
 globs = ["rpms/{image}.lock"]
-class = "packages"
+default-class = "packages"
 lines = [
   { match = '^\s*(#.*)?$', class = "not-input" },
   { match = '^repo\s', class = "repo-revision" },
@@ -84,7 +86,7 @@ lines = [
 
 [[paths]]
 globs = ["{image}.pkr.hcl"]
-class = "definition"
+default-class = "definition"
 lines = [
   { match = '^\s*iso_(url|checksum)\s*=', class = "iso" },
 ]
@@ -93,7 +95,7 @@ lines = [
 
 [[paths]]
 globs = ["common.pkr.hcl"]
-class = "definition"
+default-class = "definition"
 # The Packer plugin pin (packer { required_plugins { ... } }) is tooling.
 lines = [
   { match = '^\s*(version|source)\s*=\s*"', class = "tooling" },
@@ -101,7 +103,7 @@ lines = [
 
 [[paths]]
 globs = ["http/{image}.ks.pkrtpl", "rpms/{image}.repos"]
-class = "definition"
+default-class = "definition"
 
 [[paths]]
 globs = [
@@ -111,7 +113,7 @@ globs = [
   "scripts/check-*.sh",
   "scripts/collect-evidence.sh",
 ]
-class = "definition"
+default-class = "definition"
 
 ## Build tooling
 
@@ -133,7 +135,7 @@ globs = [
   "scripts/serve-rpms.py",
   "scripts/rpm-lock.py",
 ]
-class = "tooling"
+default-class = "tooling"
 
 ## Not an input
 
@@ -160,4 +162,4 @@ globs = [
   "scripts/tests/**",
   "release/**",
 ]
-class = "not-input"
+default-class = "not-input"
