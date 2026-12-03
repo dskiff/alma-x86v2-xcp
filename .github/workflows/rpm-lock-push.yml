@@ -1,7 +1,7 @@
 name: RPM lock push
 
 # Commits the lockfiles an RPM lock run wrote (rpm-lock.yml) to the branch it
-# ran on, and pushes them with a GitHub App's installation token.
+# ran on, as a GitHub App.
 #
 # Why an App: the commit becomes the PR's new head, and its checks only count
 # toward the merge if the push starts them as a normal pull_request run. A
@@ -9,16 +9,25 @@ name: RPM lock push
 # and runs started by workflow_dispatch aren't the PR's checks.
 #
 # Why a separate workflow: workflow_run always runs this file as it is on
-# main, never a PR's copy. The App's key is a secret of the rpm-lock
+# main, never a branch's copy. The App's key is a secret of the rpm-lock
 # environment, which only main may use, so a workflow added or changed on a
 # branch can't read it; changing this one takes a reviewed merge to main.
 #
-# Nothing from the branch runs here. The RPM lock run's artifacts are data:
-# only files named <image>.lock are taken, and only into rpms/. Setting up
-# the App and the environment: see "package sources" in README.md.
+# What runs here is only this file's own shell, on data from the branch and
+# the RPM lock run, all of it read through the API: nothing is checked out,
+# and there is no working tree for a branch's symlinks to redirect. Each
+# artifact must be exactly lock-<image> holding one member, <image>.lock,
+# which is extracted by name and parsed (scripts are inline below, so that
+# they too come from main) before anything uses it. The commit is made
+# through the Git Data API, so GitHub signs it as the App's bot; that is what
+# rpm-lock.yml's guard checks to tell this workflow's commits from anyone
+# else's.
+#
+# Setting up the App and the environment: see "package sources" in README.md.
 
 on:
-  # Safe here: nothing from the branch is run, see above.
+  # Safe here for the reasons above: nothing from the branch or the run is
+  # executed, or written anywhere but files this job names itself.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [RPM lock]
     types: [completed]
@@ -32,9 +41,14 @@ defaults:
 jobs:
   push:
     name: Push the lockfiles
-    # Only a successful run, of a branch of this repository.
+    # Only a run of rpm-lock.yml itself (workflows: matches by name), started
+    # by a PR or by hand. The head_repository check is what keeps a fork's PR
+    # out: don't drop it. A run that failed may still have locked one image;
+    # each image's artifact is uploaded only once its locked build matched.
     if: >-
-      github.event.workflow_run.conclusion == 'success'
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure')
+      && github.event.workflow_run.path == '.github/workflows/rpm-lock.yml'
+      && (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch')
       && github.event.workflow_run.head_repository.full_name == github.repository
       && github.event.workflow_run.head_branch != github.event.repository.default_branch
     runs-on: ubuntu-26.04
@@ -48,87 +62,179 @@ jobs:
       cancel-in-progress: false
     permissions:
       actions: read # download the RPM lock run's artifacts
-      contents: read # fetch the branch; the App's token pushes
+      contents: read # read the branch through the API; the App's token writes
     env:
       BRANCH: ${{ github.event.workflow_run.head_branch }}
       START_SHA: ${{ github.event.workflow_run.head_sha }}
       LOCK_RUN_ID: ${{ github.event.workflow_run.id }}
+      LOCK_RUN_URL: ${{ github.event.workflow_run.html_url }}
+      # The App's bot, whose signed commits are this workflow's own.
+      APP_SLUG: ${{ vars.RPM_LOCK_APP_SLUG }}
+      IMAGES: alma9 alma10
       LOCKS: ${{ runner.temp }}/locks
-      GH_TOKEN: ${{ github.token }}
-      # rpm-lock.yml's on.pull_request.paths. A commit since START_SHA that
-      # changes any of these, other than this workflow's own lock commits,
-      # has started a newer RPM lock run, and that run's lockfiles win.
-      LOCK_INPUTS: >-
-        .github/workflows/rpm-lock.yml
-        *.pkr.hcl
-        http
-        rpms
-        scripts/cis-scan.sh
-        scripts/rpm-lock.py
+      PLAN: ${{ runner.temp }}/plan.sh
     steps:
-      # A run whose guard skipped the builds (the head was already a lock
-      # commit) uploaded nothing. Downloaded with the API rather than an
-      # action, so that nothing but git, unzip and the shell runs here.
-      - name: Download the lockfiles
-        id: artifacts
+      - name: Download and check the lockfiles
+        id: locks
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p "${LOCKS}"
-          ids="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${LOCK_RUN_ID}/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.name | startswith("lock-")) | .id')"
-          found=false
-          for id in ${ids}; do
-            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" >"${RUNNER_TEMP}/lock.zip"
-            unzip -o -q "${RUNNER_TEMP}/lock.zip" -d "${LOCKS}"
-            found=true
-          done
-          echo "found=${found}" >> "$GITHUB_OUTPUT"
-          ls -la "${LOCKS}"
-
-      # The branch's history, without checking anything of it out through
-      # an action. Only git reads it.
-      - name: Fetch the branch
-        if: steps.artifacts.outputs.found == 'true'
-        run: |
-          shopt -s nullglob
-          for file in "${LOCKS}"/* "${LOCKS}"/.*; do
-            [[ "$(basename "${file}")" == . || "$(basename "${file}")" == .. ]] && continue
-            name="$(basename "${file}")"
-            if [[ ! "${name}" =~ ^[a-z0-9]+\.lock$ || -L "${file}" || ! -f "${file}" ]]; then
-              echo "::error::Unexpected file in the lockfile artifacts: ${name}"
+          umask 077
+          mkdir "${LOCKS}"
+          zips="$(mktemp -d)"
+          artifacts="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${LOCK_RUN_ID}/artifacts?per_page=100")"
+          found=()
+          for image in ${IMAGES}; do
+            ids="$(jq -r --arg name "lock-${image}" '[.artifacts[] | select(.name == $name and (.expired | not)) | .id] | join(" ")' <<<"${artifacts}")"
+            read -ra ids <<<"${ids}"
+            if [[ ${#ids[@]} -eq 0 ]]; then
+              echo "No lockfile for ${image}"
+              continue
+            fi
+            if [[ ${#ids[@]} -gt 1 ]]; then
+              echo "::error::More than one lock-${image} artifact"
               exit 1
             fi
+            zip="${zips}/${image}.zip"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ids[0]}/zip" >"${zip}"
+            members="$(unzip -Z1 "${zip}")"
+            if [[ "${members}" != "${image}.lock" ]]; then
+              echo "::error::lock-${image} must hold exactly ${image}.lock; it holds: ${members//$'\n'/, }"
+              exit 1
+            fi
+            # Extracted by name to stdout: unzip creates no file of its own.
+            unzip -p "${zip}" "${image}.lock" | head -c 2097153 >"${LOCKS}/${image}.lock"
+            # The lockfile must name exactly the repositories in the commit's
+            # rpms/<image>.repos, which a reviewer sees in the PR's diff.
+            gh api "repos/${GITHUB_REPOSITORY}/contents/rpms/${image}.repos?ref=${START_SHA}" \
+              --jq 'if .type == "file" then .content else error("not a file") end' | base64 -d >"${LOCKS}/${image}.repos"
+            python3 -I - "${image}" "${LOCKS}/${image}.lock" "${LOCKS}/${image}.repos" <<'PY'
+          import re, sys
+          image, lock, repos = sys.argv[1:]
+          def die(msg):
+              print(f"::error::{image}.lock: {msg}")
+              sys.exit(1)
+          raw = open(lock, "rb").read()
+          if len(raw) > 2 * 1024 * 1024:
+              die("over 2 MiB")
+          if not re.fullmatch(rb"[\x20-\x7e\n]*", raw) or not raw.endswith(b"\n"):
+              die("not printable ASCII lines")
+          NAME = r"[a-z0-9][a-z0-9_-]*"
+          URL = r"https://[A-Za-z0-9.-]+(?:/[A-Za-z0-9._~+-]+)*/"
+          PATH = r"(?!/)(?!(?:.*/)?\.\.?(?:/|$))[A-Za-z0-9._+~^/-]+"
+          SHA = r"[0-9a-f]{64}"
+          patterns = {
+              "repo": re.compile(rf"repo ({NAME}) ({URL}) ([0-9]+)"),
+              "comps": re.compile(rf"comps ({NAME}) ({PATH}) ({SHA})"),
+              "rpm": re.compile(rf"rpm ({NAME}) ({PATH}\.rpm) ({SHA}) ([0-9]+)"),
+          }
+          locked, used, counts = [], set(), {"comps": 0, "rpm": 0}
+          for n, line in enumerate(raw.decode().splitlines(), 1):
+              if line.startswith("#"):
+                  continue
+              kind = line.split(" ", 1)[0]
+              m = patterns.get(kind) and patterns[kind].fullmatch(line)
+              if not m:
+                  die(f"line {n} isn't a repo, comps or rpm line: {line[:120]!r}")
+              if kind == "repo":
+                  locked.append((m[1], m[2]))
+              else:
+                  used.add(m[1])
+                  counts[kind] += 1
+          if not counts["comps"] or not counts["rpm"]:
+              die("no comps or no rpm lines")
+          listed = []
+          for line in open(repos):
+              line = line.strip()
+              if line and not line.startswith("#"):
+                  name, url = line.split()
+                  listed.append((name, url if url.endswith("/") else url + "/"))
+          if locked != listed:
+              die(f"its repo lines {locked} aren't rpms/{image}.repos {listed}")
+          if not used <= {name for name, _ in locked}:
+              die(f"uses repositories it has no repo line for: {sorted(used - {n for n, _ in locked})}")
+          print(f"{image}.lock: {len(locked)} repositories, {counts['rpm']} packages")
+          PY
+            rm "${LOCKS}/${image}.repos"
+            found+=("${image}")
           done
-          git init --quiet repo
-          cd repo
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # START_SHA too, in case the branch has moved on without it.
-          git -c "http.extraheader=Authorization: basic $(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)" \
-            fetch --quiet "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "refs/heads/${BRANCH}" "${START_SHA}"
-          git checkout --quiet --detach "${START_SHA}"
+          echo "images=${found[*]}" >> "$GITHUB_OUTPUT"
+
+          # What to do with the branch as it is now: prints "standdown",
+          # "uptodate" or "push <head sha>". Used again before each push try.
+          cat >"${PLAN}" <<'SH'
+          set -euo pipefail
+          images=("$@")
+          bot="${APP_SLUG:+${APP_SLUG}[bot]}"
+          head="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${BRANCH}" --jq .object.sha)"
+          # rpm-lock.yml's on.pull_request.paths: keep in sync.
+          is_input() {
+            case "$1" in
+              .github/workflows/rpm-lock.yml | http/* | rpms/* | scripts/cis-scan.sh | scripts/rpm-lock.py) return 0 ;;
+              */*) return 1 ;;
+              *.pkr.hcl) return 0 ;;
+            esac
+            return 1
+          }
+          if [[ "${head}" != "${START_SHA}" ]]; then
+            compare="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${START_SHA}...${head}")"
+            if [[ "$(jq -r .status <<<"${compare}")" != ahead || "$(jq -r .total_commits <<<"${compare}")" -gt 250 ]]; then
+              echo "::notice::${BRANCH} no longer simply follows ${START_SHA}; the RPM lock run for its new head writes the lockfiles." >&2
+              echo standdown
+              exit 0
+            fi
+            while read -r sha login verified; do
+              if [[ -n "${bot}" && "${login}" == "${bot}" && "${verified}" == true ]]; then
+                # This workflow's own commit: stand down if a newer run made it.
+                message="$(jq -r --arg sha "${sha}" '.commits[] | select(.sha == $sha) | .commit.message' <<<"${compare}")"
+                run="$(sed -n 's/^RPM-Lock-Run: \([0-9]*\)$/\1/p' <<<"${message}" | tail -n1)"
+                if [[ -n "${run}" && "${run}" -gt "${LOCK_RUN_ID}" ]]; then
+                  echo "::notice::${sha} has lockfiles from a newer RPM lock run (${run})." >&2
+                  echo standdown
+                  exit 0
+                fi
+                continue
+              fi
+              while read -r file; do
+                if is_input "${file}"; then
+                  echo "::notice::${sha} changes ${file}; the RPM lock run for it writes the lockfiles." >&2
+                  echo standdown
+                  exit 0
+                fi
+              done < <(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}?per_page=300" --jq '.files[].filename')
+            done < <(jq -r '.commits[] | "\(.sha) \(.author.login // "-") \(.commit.verification.verified)"' <<<"${compare}")
+          fi
+          entries="$(gh api "repos/${GITHUB_REPOSITORY}/contents/rpms?ref=${head}")"
+          for image in "${images[@]}"; do
+            want="$(git hash-object --no-filters "${LOCKS}/${image}.lock")"
+            have="$(jq -r --arg name "${image}.lock" '.[] | select(.name == $name and .type == "file") | .sha' <<<"${entries}")"
+            if [[ "${want}" != "${have}" ]]; then
+              echo "push ${head}"
+              exit 0
+            fi
+          done
+          echo uptodate
+          SH
 
       - name: Anything to push?
-        id: changed
-        if: steps.artifacts.outputs.found == 'true'
-        working-directory: repo
+        id: plan
+        if: steps.locks.outputs.images != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGES_FOUND: ${{ steps.locks.outputs.images }}
         run: |
-          cp "${LOCKS}"/*.lock rpms/
-          if git diff --quiet -- rpms/ && [[ -z "$(git ls-files --others -- rpms/)" ]]; then
-            echo "The lockfiles are up to date."
-            echo "push=false" >> "$GITHUB_OUTPUT"
-          else
-            git status --short -- rpms/
-            echo "push=true" >> "$GITHUB_OUTPUT"
-          fi
-          git checkout --quiet -- rpms/ && git clean -fdq -- rpms/
+          read -ra images <<<"${IMAGES_FOUND}"
+          plan="$(bash "${PLAN}" "${images[@]}")"
+          echo "${plan}"
+          echo "action=${plan%% *}" >> "$GITHUB_OUTPUT"
 
       # An installation token for the App, minted here (an RS256 JWT signed
       # with the App's key, exchanged for a token scoped to this repository's
-      # contents) rather than with another third-party action. Revoked in the
-      # last step.
+      # contents) rather than with another third-party action. The key never
+      # touches the disk. Revoked in the last step.
       - name: Get the App's token
         id: token
-        if: steps.changed.outputs.push == 'true'
+        if: steps.plan.outputs.action == 'push'
         env:
           CLIENT_ID: ${{ vars.RPM_LOCK_APP_CLIENT_ID }}
           PRIVATE_KEY: ${{ secrets.RPM_LOCK_APP_PRIVATE_KEY }}
@@ -138,52 +244,54 @@ jobs:
             exit 1
           fi
           b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
-          key="${RUNNER_TEMP}/app-key.pem"
-          trap 'rm -f "${key}"' EXIT
-          printf '%s\n' "${PRIVATE_KEY}" >"${key}"
           now="$(date +%s)"
           header="$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)"
           payload="$(jq -cn --arg iss "${CLIENT_ID}" --argjson now "${now}" '{iat: ($now - 60), exp: ($now + 540), iss: $iss}' | b64url)"
-          signature="$(printf '%s.%s' "${header}" "${payload}" | openssl dgst -sha256 -sign "${key}" -binary | b64url)"
+          signature="$(printf '%s.%s' "${header}" "${payload}" | openssl dgst -sha256 -sign <(printf '%s\n' "${PRIVATE_KEY}") -binary | b64url)"
           jwt="${header}.${payload}.${signature}"
           api() { curl -fsS -H "Authorization: Bearer ${jwt}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "$@"; }
+          slug="$(api "${GITHUB_API_URL}/app" | jq -r .slug)"
+          if [[ "${slug}" != "${APP_SLUG}" ]]; then
+            echo "::error::The RPM_LOCK_APP_SLUG variable (${APP_SLUG:-unset}) isn't the App's slug, ${slug}; rpm-lock.yml's guard needs it."
+            exit 1
+          fi
           installation="$(api "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/installation" | jq -r .id)"
           token="$(api -X POST "${GITHUB_API_URL}/app/installations/${installation}/access_tokens" \
             -d "$(jq -cn --arg repo "${GITHUB_REPOSITORY#*/}" '{repositories: [$repo], permissions: {contents: "write"}}')" | jq -r .token)"
           echo "::add-mask::${token}"
           echo "token=${token}" >> "$GITHUB_OUTPUT"
 
+      # Blobs, a tree on the head's, a commit, then a fast-forward-only ref
+      # update: if the branch moved meanwhile, the update fails, and the
+      # next try plans again from the new head.
       - name: Commit and push
-        if: steps.changed.outputs.push == 'true'
-        working-directory: repo
+        if: steps.plan.outputs.action == 'push'
         env:
-          TOKEN: ${{ steps.token.outputs.token }}
-          LOCK_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          IMAGES_FOUND: ${{ steps.locks.outputs.images }}
         run: |
-          remote="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          read -ra inputs <<<"${LOCK_INPUTS}"
+          read -ra images <<<"${IMAGES_FOUND}"
+          repo="repos/${GITHUB_REPOSITORY}"
           for attempt in 1 2 3 4; do
-            git fetch --quiet "${remote}" "refs/heads/${BRANCH}"
-            head="$(git rev-parse FETCH_HEAD)"
-            for commit in $(git rev-list "${START_SHA}..${head}"); do
-              if ! git log -1 --format=%B "${commit}" | grep -q '^RPM-Lock-Run: ' \
-                && ! git diff --quiet "${commit}^" "${commit}" -- "${inputs[@]}"; then
-                echo "::notice::${commit} on ${BRANCH} changes what the lockfiles depend on; the RPM lock run for it writes them."
-                exit 0
-              fi
-            done
-            git checkout --quiet --detach "${head}"
-            cp "${LOCKS}"/*.lock rpms/
-            git add rpms/*.lock
-            if git diff --cached --quiet; then
-              echo "The lockfiles are up to date."
+            read -r action head < <(bash "${PLAN}" "${images[@]}")
+            if [[ "${action}" != push ]]; then
+              echo "${action}"
               exit 0
             fi
-            git diff --cached --stat
-            git commit --quiet -m "Update the RPM lockfiles" \
-              -m "Written by the RPM lock workflow: ${LOCK_RUN_URL}" \
-              -m "RPM-Lock-Run: ${LOCK_RUN_ID}"
-            if git push --quiet "${remote}" "HEAD:refs/heads/${BRANCH}"; then
+            base_tree="$(gh api "${repo}/git/commits/${head}" --jq .tree.sha)"
+            entries='[]'
+            for image in "${images[@]}"; do
+              blob="$(jq -n --rawfile c "${LOCKS}/${image}.lock" '{content: $c, encoding: "utf-8"}' \
+                | gh api -X POST "${repo}/git/blobs" --input - --jq .sha)"
+              entries="$(jq -c --arg path "rpms/${image}.lock" --arg sha "${blob}" '. + [{path: $path, mode: "100644", type: "blob", sha: $sha}]' <<<"${entries}")"
+            done
+            tree="$(jq -n --arg base "${base_tree}" --argjson tree "${entries}" '{base_tree: $base, tree: $tree}' \
+              | gh api -X POST "${repo}/git/trees" --input - --jq .sha)"
+            message="$(printf 'Update the RPM lockfiles\n\nWritten by the RPM lock workflow: %s\n\nRPM-Lock-Run: %s\n' "${LOCK_RUN_URL}" "${LOCK_RUN_ID}")"
+            commit="$(jq -n --arg m "${message}" --arg tree "${tree}" --arg parent "${head}" '{message: $m, tree: $tree, parents: [$parent]}' \
+              | gh api -X POST "${repo}/git/commits" --input - --jq .sha)"
+            if gh api -X PATCH "${repo}/git/refs/heads/${BRANCH}" -f sha="${commit}" -F force=false --silent; then
+              echo "Pushed ${commit} to ${BRANCH}"
               exit 0
             fi
             sleep $((attempt * 5))
