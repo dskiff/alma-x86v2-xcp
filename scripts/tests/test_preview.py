@@ -287,15 +287,45 @@ class PreviewTest(unittest.TestCase):
         head = self.branch({"build.sh": "#!/bin/bash\necho\n"})
         self.build("alma9", "1" * 64, "2" * 64)
         code, r = self.run_preview(head)
-        self.assertEqual(code, 0)
+        # A Build tooling change is held even when main's build is behind:
+        # otherwise a stale ledger would let it through without the label.
+        self.assertEqual(code, 1)
         self.assertEqual(r["alma9"]["outcome"], "unattributed")
         self.assertEqual(r["alma9"]["baseline"]["behind"], 1)
-        self.assertTrue(r["alma9"]["warn"])
+        self.assertTrue(r["alma9"]["fail"])
+        self.assertIn("This PR changes Build tooling, so it's held", r["alma9"]["message"])
+        self.assertIn("label the PR image-change-expected", r["alma9"]["message"])
+        code, r = self.run_preview(head, "--labelled")
+        self.assertEqual(code, 0)
+        self.assertEqual(r["alma9"]["outcome"], "unattributed")
+        self.assertFalse(r["alma9"]["fail"])
         # alma10's inputs didn't change in between, so its change is this PR's.
         self.build("alma10", "1" * 64, "2" * 64)
         code, r = self.run_preview(head)
         self.assertEqual(code, 1)
         self.assertEqual(r["alma10"]["outcome"], "held")
+
+    def test_older_baseline_with_input_changes_and_no_tooling_passes(self):
+        self.record_main()
+        text = (self.repo.root / "rpms/alma9.lock").read_text().replace("bbbb", "ffff")
+        self.main = self.repo.commit({"rpms/alma9.lock": text})
+        head = self.branch({"http/alma9.ks.pkrtpl": "changed\n"})
+        self.build("alma9", "1" * 64, "2" * 64)
+        code, r = self.run_preview(head)
+        self.assertEqual(code, 0)
+        self.assertEqual(r["alma9"]["outcome"], "unattributed")
+        self.assertFalse(r["alma9"]["fail"])
+
+    def test_older_baseline_unattributed_tooling_no_enforce_warns(self):
+        self.record_main()
+        text = (self.repo.root / "rpms/alma9.lock").read_text().replace("bbbb", "ffff")
+        self.main = self.repo.commit({"rpms/alma9.lock": text})
+        head = self.branch({"build.sh": "#!/bin/bash\necho\n"})
+        self.build("alma9", "1" * 64, "2" * 64)
+        code, r = self.run_preview(head, "--no-enforce")
+        self.assertEqual(code, 0)
+        self.assertTrue(r["alma9"]["warn"])
+        self.assertNotIn("label", r["alma9"]["message"])
 
     def test_older_baseline_with_only_docs_in_between_is_attributed(self):
         self.record_main()
