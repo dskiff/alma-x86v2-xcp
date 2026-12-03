@@ -115,10 +115,12 @@ ALERTS = {
 ALL_CHECKED = frozenset(ALERTS)
 FINGERPRINT = re.compile(r"<!-- release-check:fingerprint=([0-9a-z]+) -->")
 
-# runner-info.sh's keys for the tools that write the disk, and the runner
-# image that ships them. The rest (cpu, cpus, kvm, kernel) vary from host to
-# host within one runner image, even within one run, so they're context.
-TOOL_KEYS = re.compile(r"^(image_os|image_version|qemu.*|mkfs_xfs|lvm|packer|deb_.*)$")
+# runner-info.sh's keys for the tools that write the disk (versions, and the
+# *_path ones, whose /nix/store paths name the builds devbox.lock pins), and
+# the runner image that ships them. The rest (cpu, cpus, kvm, kernel) vary
+# from host to host within one runner image, even within one run, so they're
+# context.
+TOOL_KEYS = re.compile(r"^(image_os|image_version|qemu.*|mkfs_xfs.*|lvm.*|packer|deb_.*)$")
 
 # Causes a failed job's log can name, instead of a bare red X. Matched after
 # dropping the lines that aren't the job's own output (see log_lines): the

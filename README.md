@@ -31,6 +31,16 @@ This repo is licensed under MIT, though, and the resulting image is licensed und
 PKR_VAR_accelerator=kvm ./build.sh alma9   # on an x86 Linux host with /dev/kvm
 ```
 
+Build inside `devbox shell` (or with direnv, through `.envrc`): it gives
+Packer, QEMU and, on Linux, xfsprogs and LVM at the versions `devbox.json`
+pins. CI fetches the very same builds of QEMU, xfsprogs and LVM, the Nix store
+paths `devbox.lock` records (`.github/actions/setup-build/devbox-tools.sh`),
+rather than the runner's Ubuntu packages, so a new version reaches the images
+only through a Renovate PR. It keeps them, and the Nix release that fetches
+them, in the GitHub Actions cache; each path is still checked against
+cache.nixos.org's signature. Packer is HashiCorp's release of the pinned
+version.
+
 Each build writes `output/alma_<major>_<commit>_<timestamp>/`, Follow the
 install with `tail -f output/<build>/serial.log`.
 
@@ -193,7 +203,10 @@ Limits:
 
 - The bytes depend on the build host's `mkfs.xfs` (xfsprogs 6.18 or later is
   required), which lays out the filesystems: a new xfsprogs can change the
-  `.vhd`'s bytes but not the content digest. `REPACK_XFS=0` skips the repack,
+  `.vhd`'s bytes but not the content digest. To match a release, build in
+  `devbox shell` at its tag, which has the xfsprogs and LVM its build used
+  (releases before `devbox.json` pinned xfsprogs used Ubuntu's; see
+  `runner.txt`). `REPACK_XFS=0` skips the repack,
   for hosts without it; the content digest is still reproducible.
 - Normalizing needs Linux and root (`sudo`). Elsewhere, such as on macOS, the
   build works but isn't reproducible.

@@ -4,8 +4,9 @@ name: Rebuild release
 # is byte for byte the one the release published. The Reproducibility
 # workflow builds two copies side by side, at the same moment; this one
 # rebuilds days or weeks later, so it also catches anything that depends on
-# the date, on the runner image (QEMU, xfsprogs, LVM) as it has since been
-# updated, or on upstream still serving the locked packages.
+# the date, on the runner image (its kernel and CPU, and for releases from
+# before devbox.json pinned them, Ubuntu's QEMU, xfsprogs and LVM) as it has
+# since been updated, or on upstream still serving the locked packages.
 #
 # Weekly, against the latest full release; or by hand, against any release.
 # The Release check workflow also calls it, as its counterfactual: when main's
@@ -126,7 +127,8 @@ jobs:
           path: src
 
       # The Packer version and plugins come from the release's own
-      # devbox.json and templates.
+      # devbox.json and templates, and so do QEMU, xfsprogs and LVM
+      # (devbox.lock) once the release pins them.
       - name: Set up the build
         uses: $/.github/actions/setup-build
         with:

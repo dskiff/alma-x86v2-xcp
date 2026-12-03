@@ -54,9 +54,10 @@ raw="${dir}/disk.raw"
 trap 'rm -f "${raw}"' EXIT
 qemu-img convert -O raw "${disk}" "${raw}"
 
-# As root, directly or through sudo.
+# As root, directly or through sudo, with this PATH: sudo's own would find the
+# host's mkfs.xfs and LVM rather than the ones devbox pins (devbox shell, CI).
 as_root() {
-  if [[ ${EUID} -eq 0 ]]; then "$@"; else sudo -n "$@"; fi
+  if [[ ${EUID} -eq 0 ]]; then "$@"; else sudo -n env "PATH=${PATH}" "$@"; fi
 }
 # Why this host can't normalize, or nothing if it can.
 cant_normalize=""

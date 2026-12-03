@@ -1,9 +1,17 @@
 {
   "$schema": "https://raw.githubusercontent.com/jetify-com/devbox/0.14.2/.schema/devbox.schema.json",
-  "packages": [
-    "packer@1.16.3",
-    "qemu@11.1.2"
-  ],
+  "packages": {
+    "packer": "1.16.3",
+    "qemu": "10.2.1",
+    "xfsprogs": {
+      "version": "6.19.0",
+      "platforms": ["x86_64-linux", "aarch64-linux"]
+    },
+    "lvm2": {
+      "version": "2.03.31",
+      "platforms": ["x86_64-linux", "aarch64-linux"]
+    }
+  },
   "shell": {
     "init_hook": [],
     "scripts": {}
