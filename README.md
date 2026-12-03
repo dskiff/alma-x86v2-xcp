@@ -127,7 +127,13 @@ What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
 
 - The Reproducibility workflow builds each image twice, side by side, on every
   PR that changes an image's inputs, and fails if the two differ. Its
-  `Reproducible` check is the one to require.
+  `Reproducible` check is the one to require. It also compares each image
+  with main's newest build in the ledger (below) and writes to the run's
+  summary what merging would do: change the image or not, through which
+  inputs, and whether it will release (`scripts/repro/preview.py`). A build
+  tooling change that changes an image fails the check unless the PR is
+  labelled `image-change-expected`; after adding the label, re-run the failed
+  jobs.
 - The Rebuild release workflow rebuilds the latest release from its tag every
   week, and fails if either image differs from what the release published.
   That catches what a side-by-side build can't: anything that depends on the
