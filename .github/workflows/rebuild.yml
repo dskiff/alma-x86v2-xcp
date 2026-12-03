@@ -1,0 +1,202 @@
+name: Rebuild release
+
+# Rebuilds a published release from its tag and fails unless each image's VHD
+# is byte for byte the one the release published. The Reproducibility
+# workflow builds two copies side by side, at the same moment; this one
+# rebuilds days or weeks later, so it also catches anything that depends on
+# the date, on the runner image (QEMU, xfsprogs, LVM) as it has since been
+# updated, or on upstream still serving the locked packages.
+#
+# Weekly, against the latest full release; or by hand, against any release.
+# The release's own assets are the reference: its .SHA256SUMS (the .vhd's
+# digest) and .evidence.tar.gz (the content digest and its manifests), so
+# scripts/repro/compare.py can say which paths differ when the bytes do.
+#
+# The release is built from its tag, but the comparison scripts come from
+# this workflow's commit, so releases that predate them can still be
+# compared. v0.20261124.0 and earlier predate byte-identical VHDs
+# (scripts/repack-xfs.sh) and have no content digest: they don't reproduce.
+
+on:
+  # Thursdays: three days after the first and third Monday's releases, and in
+  # the weeks between, a re-check of the same release.
+  schedule:
+    - cron: "23 8 * * 4"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to rebuild (default the latest full release)
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  GH_REPO: ${{ github.repository }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    name: Find the release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # list this private repo's releases
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - name: Find the release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ -z "${TAG}" ]]; then
+            TAG="$(gh api "repos/${GH_REPO}/releases/latest" --jq .tag_name)"
+          fi
+          if [[ ! "${TAG}" =~ ^v0\.[1-9][0-9]{7}\.(0|[1-9][0-9]*)(-pre\.(0|[1-9][0-9]*))?$ ]]; then
+            echo "::error::'${TAG}' isn't a release tag (v0.YYYYMMDD.N)"
+            exit 1
+          fi
+          gh release view "${TAG}" --json isDraft --jq 'if .isDraft then error("draft") else empty end'
+          echo "Rebuilding ${TAG}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+  rebuild:
+    name: Rebuild ${{ matrix.image }}
+    needs: release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    permissions:
+      contents: read # check out this private repo and download the release's assets
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [alma9, alma10]
+    env:
+      IMAGE: ${{ matrix.image }}
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      # This workflow's commit, for the comparison scripts.
+      - name: Checkout tools
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          path: tools
+
+      # The release's commit, for the build.
+      - name: Checkout release
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ needs.release.outputs.tag }}
+          path: src
+
+      # The same Packer, QEMU and KVM setup as release.yml, from the
+      # release's own devbox.json.
+      - name: Read Packer version from devbox.json
+        id: version
+        working-directory: src
+        run: |
+          version="$(jq -er '.packages[] | select(startswith("packer@")) | ltrimstr("packer@")' devbox.json)"
+          echo "packer=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Packer
+        uses: hashicorp/setup-packer@v3.4.0
+        with:
+          version: ${{ steps.version.outputs.packer }}
+
+      - name: Install QEMU and tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils lvm2 xfsprogs createrepo-c mtools dosfstools
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          if [[ ! -w /dev/kvm ]]; then
+            echo "::error::/dev/kvm isn't available on this runner"
+            exit 1
+          fi
+
+      # Before the build, so a release without them fails in seconds.
+      - name: Download the release's assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          assets="${RUNNER_TEMP}/release"
+          gh release download "${TAG}" --dir "${assets}" \
+            --pattern "${IMAGE}-*-${TAG}.SHA256SUMS" --pattern "${IMAGE}-*-${TAG}.evidence.tar.gz"
+          ls -l "${assets}"
+
+      - name: packer init
+        working-directory: src
+        env:
+          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
+        run: packer init .
+
+      # As release.yml builds it, release variable included (it goes only into
+      # the build evidence's build_info.yaml).
+      - name: Build
+        working-directory: src
+        env:
+          PKR_VAR_accelerator: kvm
+          PKR_VAR_memory: "4096"
+          PKR_VAR_release: ${{ env.TAG }}
+          FINALIZE_REQUIRE_NORMALIZE: "1"
+        run: |
+          ../tools/scripts/repro/watch-install.sh "${IMAGE}" &
+          watcher=$!
+          trap 'pkill -P "${watcher}" || true; kill "${watcher}" 2>/dev/null || true' EXIT
+          PKR_VAR_cpus="$(nproc)" ./build.sh "${IMAGE}"
+
+      # The whole report goes to the log; the step summary gets as much as fits
+      # in its 1 MiB. Fails when the VHD or its content digest differs from
+      # the release's.
+      - name: Compare with the release
+        run: |
+          snapshots="${RUNNER_TEMP}/snapshots"
+          shopt -s nullglob
+          sums=("${RUNNER_TEMP}"/release/*.SHA256SUMS)
+          evidence=("${RUNNER_TEMP}"/release/*.evidence.tar.gz)
+          if [[ ${#sums[@]} -ne 1 || ${#evidence[@]} -ne 1 ]]; then
+            echo "::error::${TAG} doesn't have one .SHA256SUMS and one .evidence.tar.gz for ${IMAGE}"
+            exit 1
+          fi
+          tools/scripts/repro/release-snapshot.sh "${sums[0]}" "${evidence[0]}" "${snapshots}/release"
+          tools/scripts/repro/snapshot.sh --content-only src/output/alma_"${IMAGE#alma}"_*/ "${snapshots}/rebuild"
+          status=0
+          python3 tools/scripts/repro/compare.py --check "${snapshots}/release" "${snapshots}/rebuild" \
+            >"${RUNNER_TEMP}/report.md" || status=$?
+          cat "${RUNNER_TEMP}/report.md"
+          {
+            echo "## ${IMAGE}"
+            echo
+            echo "A is ${TAG} as published, B today's rebuild of it."
+            echo
+            head -c 900000 "${RUNNER_TEMP}/report.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if (( status != 0 )); then
+            echo "::error::Today's rebuild of ${IMAGE} differs from ${TAG}; the report lists what differs"
+          fi
+          exit "${status}"
+
+      - name: Upload snapshots
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rebuild-${{ matrix.image }}
+          path: ${{ runner.temp }}/snapshots/
+          retention-days: 30
+          if-no-files-found: ignore

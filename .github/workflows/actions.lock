@@ -8,6 +8,10 @@ workflows:
     '.github/workflows/ci.yml':
         - 'actions/checkout@v7.0.1'
         - 'hashicorp/setup-packer@v3.4.0'
+    '.github/workflows/rebuild.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/upload-artifact@v7.0.2'
+        - 'hashicorp/setup-packer@v3.4.0'
     '.github/workflows/release.yml':
         - 'actions/checkout@v7.0.1'
         - 'hashicorp/setup-packer@v3.4.0'
