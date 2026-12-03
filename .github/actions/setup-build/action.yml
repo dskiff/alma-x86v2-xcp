@@ -1,13 +1,14 @@
 name: Set up an image build
 description: >-
-  Packer (the version devbox.json pins), QEMU and the image tools from
-  Ubuntu, KVM for the runner user, Packer's plugins, and the locked RPMs,
-  from the Actions cache where it has them. What every workflow that builds
-  an image needs before it runs build.sh.
+  Packer (the version devbox.json pins), QEMU, xfsprogs and LVM (the builds
+  devbox.lock pins, through Nix), the other image tools from Ubuntu, KVM for
+  the runner user, Packer's plugins, and the locked RPMs, from the Actions
+  cache where it has them. What every workflow that builds an image needs
+  before it runs build.sh.
 
 inputs:
   working-directory:
-    description: The checkout to build from, the one whose devbox.json, templates and lockfiles are used.
+    description: The checkout to build from, the one whose devbox.json, devbox.lock, templates and lockfiles are used.
     default: .
   image:
     description: >-
@@ -20,13 +21,28 @@ runs:
   steps:
     # devbox.json is the single source of truth for tool versions (and is
     # what Renovate bumps), so CI uses the same Packer as `devbox shell`.
-    - name: Read Packer version from devbox.json
+    # (HashiCorp's own build: Nix's isn't in its binary cache, Packer's
+    # licence being unfree.)
+    #
+    # A checkout whose devbox.json pins xfsprogs (every commit since they
+    # moved to devbox) takes QEMU, xfsprogs and LVM from devbox.lock too. An
+    # older one, such as an earlier release's tag that rebuild.yml rebuilds,
+    # was built with Ubuntu's, so it gets Ubuntu's again: its devbox.json's
+    # QEMU was only ever for `devbox shell`.
+    - name: Read tool versions from devbox.json
       id: version
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       run: |
-        version="$(jq -er '.packages[] | select(startswith("packer@")) | ltrimstr("packer@")' devbox.json)"
-        echo "packer=${version}" >> "$GITHUB_OUTPUT"
+        tools="${GITHUB_ACTION_PATH}/devbox-tools.sh"
+        packer=$("${tools}" version devbox.json packer)
+        echo "packer=${packer}" >> "$GITHUB_OUTPUT"
+        if "${tools}" version devbox.json xfsprogs >/dev/null; then
+          echo "host-tools=devbox" >> "$GITHUB_OUTPUT"
+        else
+          echo "::notice::devbox.json doesn't pin xfsprogs: QEMU, xfsprogs and LVM come from Ubuntu, as this commit was built"
+          echo "host-tools=ubuntu" >> "$GITHUB_OUTPUT"
+        fi
 
     # A tag, as in the workflows: .github/workflows/actions.lock pins it, for
     # every workflow that uses this action, and the runner checks that pin.
@@ -35,17 +51,62 @@ runs:
       with:
         version: ${{ steps.version.outputs.packer }}
 
-    # Ubuntu's QEMU rather than devbox's; the image doesn't depend on which
-    # QEMU builds it. LVM and xfsprogs are for scripts/normalize.sh and
-    # scripts/repack-xfs.sh (mkfs.xfs 6.18 or later), mtools and dosfstools
-    # for the boot test's seed disk, createrepo-c for the local repository
-    # scripts/rpm-lock.py builds, zstd for compressing the release's VHD and
-    # for scripts/rpm-lock.py.
-    - name: Install QEMU and tools
+    # Single-user Nix, only to fetch devbox.lock's store paths: the release
+    # tarball is pinned by its SHA-256, and what it fetches by the store
+    # paths and the binary cache's signatures. Not added to PATH.
+    - name: Install Nix
+      if: steps.version.outputs.host-tools == 'devbox'
+      shell: bash
+      env:
+        NIX_VERSION: "2.34.6"
+        NIX_SHA256: 311b9f406f0239ef640a1e3fbea1df1bac9d3a7c316c4def30df3206dd964960
+      run: |
+        dist="nix-${NIX_VERSION}-x86_64-linux"
+        curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${dist}.tar.xz" \
+          "https://releases.nixos.org/nix/nix-${NIX_VERSION}/${dist}.tar.xz"
+        echo "${NIX_SHA256}  ${RUNNER_TEMP}/${dist}.tar.xz" | sha256sum -c -
+        tar -xJf "${RUNNER_TEMP}/${dist}.tar.xz" -C "${RUNNER_TEMP}"
+        sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" /nix
+        "${RUNNER_TEMP}/${dist}/install" --no-daemon --no-channel-add --no-modify-profile
+        rm -rf "${RUNNER_TEMP:?}/${dist}" "${RUNNER_TEMP}/${dist}.tar.xz"
+
+    # Ahead of Ubuntu's on PATH, so Packer, finalize.sh and the boot test run
+    # these. finalize.sh passes PATH through sudo, so the disk is repacked
+    # with them too (Ubuntu's xfsprogs and LVM stay installed, for their
+    # udev rules, which make /dev/vg0/<lv>).
+    - name: QEMU, xfsprogs and LVM from devbox.lock
+      if: steps.version.outputs.host-tools == 'devbox'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        "${GITHUB_ACTION_PATH}/devbox-tools.sh" install . qemu xfsprogs lvm2
+
+    # mtools and dosfstools for the boot test's seed disk, createrepo-c for
+    # the local repository scripts/rpm-lock.py builds, zstd for compressing
+    # the release's VHD and for scripts/rpm-lock.py; and for a commit from
+    # before devbox pinned them, Ubuntu's QEMU, LVM and xfsprogs (for
+    # scripts/normalize.sh and scripts/repack-xfs.sh, mkfs.xfs 6.18 or later).
+    - name: Install image tools
+      shell: bash
+      env:
+        HOST_TOOLS: ${{ steps.version.outputs.host-tools }}
+      run: |
+        packages=(zstd createrepo-c mtools dosfstools)
+        if [[ "${HOST_TOOLS}" == ubuntu ]]; then
+          packages+=(qemu-system-x86 qemu-utils lvm2 xfsprogs)
+        fi
+        sudo apt-get update
+        sudo apt-get install -y "${packages[@]}"
+
+    - name: Host tool versions
       shell: bash
       run: |
-        sudo apt-get update
-        sudo apt-get install -y qemu-system-x86 qemu-utils zstd lvm2 xfsprogs createrepo-c mtools dosfstools
+        for tool in qemu-system-x86_64 qemu-img mkfs.xfs lvm; do
+          echo "${tool}: $(sudo -n env "PATH=${PATH}" sh -c "command -v ${tool}")"
+        done
+        qemu-system-x86_64 --version | head -n 1
+        mkfs.xfs -V
+        sudo -n env "PATH=${PATH}" lvm version | head -n 1
 
     # The locked RPMs (rpms/<image>.lock), kept in the Actions cache so a
     # release tag still rebuilds after upstream deletes its packages: EPEL

@@ -62,7 +62,7 @@ jobs:
       - name: Read Packer version from devbox.json
         id: version
         run: |
-          version="$(jq -er '.packages[] | select(startswith("packer@")) | ltrimstr("packer@")' devbox.json)"
+          version="$(.github/actions/setup-build/devbox-tools.sh version devbox.json packer)"
           echo "packer=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Packer

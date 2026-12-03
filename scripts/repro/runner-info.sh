@@ -11,6 +11,11 @@
 # workflows put it in their snapshots, and the image-digests ledger records it
 # with each build, so a report of drift can say which of these moved.
 #
+# The *_path lines say where each tool came from: a /nix/store path names the
+# exact build devbox.lock pins (CI takes QEMU, xfsprogs and LVM from there),
+# /usr/bin or /usr/sbin the host's package, whose version is in the deb_*
+# lines.
+#
 # ImageOS and ImageVersion are set by GitHub's hosted runners, such as
 # ubuntu26 and 20261130.1; elsewhere they are "unknown".
 
@@ -38,11 +43,18 @@ deb_version() {
   echo "${v:-unknown}"
 }
 
+# Where a command is on PATH, or "unknown" when it isn't.
+tool_path() {
+  local p
+  p=$(command -v "$1" 2>/dev/null || true)
+  echo "${p:-unknown}"
+}
+
 # lvm needs root for some commands, but not for version; sudo -n in case the
 # host has no lvm on the user's PATH.
 lvm_version() {
   local v
-  v=$({ lvm version 2>/dev/null || sudo -n lvm version 2>/dev/null || true; } \
+  v=$({ lvm version 2>/dev/null || sudo -n env "PATH=${PATH}" lvm version 2>/dev/null || true; } \
     | sed -nE 's/^[[:space:]]*LVM version:[[:space:]]*//p' | head -n 1)
   echo "${v:-unknown}"
 }
@@ -61,6 +73,10 @@ cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -
   echo "mkfs_xfs: $(first_line mkfs.xfs -V)"
   echo "lvm: $(lvm_version)"
   echo "packer: $(first_line packer version)"
+  echo "qemu_path: $(tool_path qemu-system-x86_64)"
+  echo "qemu_img_path: $(tool_path qemu-img)"
+  echo "mkfs_xfs_path: $(tool_path mkfs.xfs)"
+  echo "lvm_path: $(tool_path lvm)"
   echo "deb_qemu_system_x86: $(deb_version qemu-system-x86)"
   echo "deb_qemu_utils: $(deb_version qemu-utils)"
   echo "deb_xfsprogs: $(deb_version xfsprogs)"
