@@ -8,6 +8,11 @@ name: Rebuild release
 # updated, or on upstream still serving the locked packages.
 #
 # Weekly, against the latest full release; or by hand, against any release.
+# The Release check workflow also calls it, as its counterfactual: when main's
+# image differs from the release's, a rebuild of the release's tag that still
+# matches puts the difference down to the repo. Each image's snapshots then
+# include a verdict file (match or differ), which the caller reads; an image
+# without one didn't finish its rebuild.
 # The release's own assets are the reference: its .SHA256SUMS (the .vhd's
 # digest) and .evidence.tar.gz (the content digest and its manifests), so
 # scripts/repro/compare.py can say which paths differ when the bytes do.
@@ -28,11 +33,25 @@ on:
         description: Release tag to rebuild (default the latest full release)
         required: false
         type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to rebuild
+        required: true
+        type: string
+      images:
+        description: JSON list of the images to rebuild (default every image)
+        required: false
+        type: string
+        default: '["alma9", "alma10"]'
 
 permissions: {}
 
+# A fixed name rather than github.workflow, which in a called workflow is the
+# caller's name: sharing the caller's group would make the two wait on each
+# other for ever.
 concurrency:
-  group: ${{ github.workflow }}
+  group: rebuild-release-${{ github.event_name }}
   cancel-in-progress: false
 
 env:
@@ -79,7 +98,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [alma9, alma10]
+        # Every image, unless the release check names the ones it needs.
+        image: ${{ fromJSON(inputs.images || '["alma9", "alma10"]') }}
     env:
       IMAGE: ${{ matrix.image }}
       TAG: ${{ needs.release.outputs.tag }}
@@ -179,6 +199,14 @@ jobs:
             echo
             head -c 900000 "${RUNNER_TEMP}/report.md"
           } >> "$GITHUB_STEP_SUMMARY"
+          # For the release check: whether the release still rebuilds to its
+          # bytes. A content-digest-only difference counts as differ, as it
+          # fails this job.
+          if (( status == 0 )); then
+            echo match >"${snapshots}/verdict"
+          else
+            echo differ >"${snapshots}/verdict"
+          fi
           if (( status != 0 )); then
             verdict="$(grep -E -m2 'VHDs are|content digests differ' "${RUNNER_TEMP}/report.md" | tr '\n' ' ')"
             echo "::error::Today's rebuild of ${IMAGE} differs from ${TAG} (${verdict}); the report lists what differs"

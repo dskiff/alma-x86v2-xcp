@@ -146,6 +146,17 @@ What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
   week, and fails if either image differs from what the release published.
   That catches what a side-by-side build can't: anything that depends on the
   date, or on the runner's tools as they're updated.
+- The Release check workflow builds main's images on every push to main and
+  daily, and compares them with the latest release. When an image differs, it
+  rebuilds the release's tag too (the Rebuild release workflow, as the
+  counterfactual): if the tag still gives the published bytes, the difference
+  is the repo's, and the classes of the changes since the tag say whether it
+  releases; if it doesn't, the cause is outside the repo, which is drift
+  (`scripts/release-check.py` has the rules). Drift, a held release and a
+  broken build each keep a GitHub issue open, labelled `drift`,
+  `release-held` and `build-broken`. For now it runs in shadow mode: it only
+  reports what it would do, and the Release workflow (the first and third
+  Monday, and ISO changes) still makes the releases.
 
 `release/inputs.toml` sorts every file in the repo by what it can do to an
 image: packages, installer ISO, image definition, build tooling, or not an
@@ -170,8 +181,9 @@ digests, whether it changed since the base, and `runner`, the build runner's
 image version, kernel, CPU and QEMU, xfsprogs, LVM and Packer versions
 (`scripts/repro/runner-info.sh`, also `runner.txt` in the evidence tarball).
 When a rebuild differs, its runner is diffed against the release's. Every full
-release's digests are appended to `ledger.jsonl` on the `image-digests`
-branch, by commit (`scripts/release-ledger.py`).
+release's digests, and every Release check build of main, are appended to
+`ledger.jsonl` on the `image-digests` branch, by commit
+(`scripts/release-ledger.py`).
 
 Limits:
 
