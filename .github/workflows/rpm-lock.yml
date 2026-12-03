@@ -10,7 +10,8 @@ name: RPM lock
 # lockfile. A locked build from that lockfile must then install exactly the
 # same packages before the lockfile is pushed. A commit pushed with the
 # workflow's token doesn't start other workflows, which is why the locked
-# build runs here.
+# build runs here, and why the checks job then starts CI and Reproducibility
+# on the pushed commit itself.
 
 on:
   pull_request:
@@ -60,39 +61,8 @@ jobs:
           # workspace.
           persist-credentials: true # zizmor: ignore[artipacked]
 
-      # The same Packer, QEMU and KVM setup as release.yml.
-      - name: Read Packer version from devbox.json
-        id: version
-        run: |
-          version="$(jq -er '.packages[] | select(startswith("packer@")) | ltrimstr("packer@")' devbox.json)"
-          echo "packer=${version}" >> "$GITHUB_OUTPUT"
-
-      - name: Setup Packer
-        uses: hashicorp/setup-packer@v3.4.0
-        with:
-          version: ${{ steps.version.outputs.packer }}
-
-      - name: Install QEMU and tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils zstd lvm2 xfsprogs createrepo-c
-
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          sudo udevadm settle
-          if [[ ! -w /dev/kvm ]]; then
-            echo "::error::/dev/kvm isn't available on this runner"
-            exit 1
-          fi
-
-      - name: packer init
-        env:
-          PACKER_GITHUB_API_TOKEN: ${{ github.token }}
-        run: packer init .
+      - name: Set up the build
+        uses: $/.github/actions/setup-build
 
       - name: Unlocked build
         env:
@@ -151,3 +121,33 @@ jobs:
             git pull --rebase origin "${BRANCH}"
           done
           exit 1
+
+  # The pushed commit is the PR's new head, and without this it gets no
+  # checks at all: a push with the workflow's token starts no workflow, with
+  # one exception, workflow_dispatch. Their check runs land on the commit, so
+  # they count toward the PR's required checks. Reproducibility always builds
+  # when dispatched.
+  checks:
+    name: Run checks on the lockfile commit
+    needs: lock
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # dispatch the CI and Reproducibility workflows
+      contents: read # read the branch's head
+    env:
+      BRANCH: ${{ github.head_ref || github.ref_name }}
+      START_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Dispatch CI and Reproducibility
+        run: |
+          head="$(gh api "repos/${GITHUB_REPOSITORY}/branches/${BRANCH}" --jq .commit.sha)"
+          if [[ "${head}" == "${START_SHA}" ]]; then
+            echo "Nothing was pushed to ${BRANCH}"
+            exit 0
+          fi
+          for workflow in ci.yml reproducibility.yml; do
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" -f ref="${BRANCH}"
+          done
