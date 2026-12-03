@@ -124,6 +124,13 @@ YAML
     script          = "${path.root}/scripts/check-cloud-init-users.sh"
   }
 
+  # The scan's tools are only for the build. After the checks, and before
+  # collect-evidence.sh lists the image's packages (see the script).
+  provisioner "shell" {
+    execute_command = "{{ .Vars }} sudo -E bash '{{ .Path }}'"
+    script          = "${path.root}/scripts/remove-scan-tools.sh"
+  }
+
   provisioner "shell" {
     execute_command = "{{ .Vars }} sudo -E bash '{{ .Path }}'"
     script          = "${path.root}/scripts/collect-evidence.sh"

@@ -110,6 +110,7 @@ globs = [
   "http/storage.ks.pkrtpl",
   "scripts/seal.sh",
   "scripts/cis-scan.sh",
+  "scripts/remove-scan-tools.sh",
   "scripts/check-*.sh",
   "scripts/collect-evidence.sh",
 ]

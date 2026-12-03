@@ -45,14 +45,20 @@ epel-release
 xe-guest-utilities-latest
 
 cloud-init
+# cloud-init checks user-data against its schema, and warns of invalid or
+# deprecated keys, only when jsonschema is installed: without it, it skips
+# the check without a word, and `cloud-init schema` doesn't work.
+# AlmaLinux 9's cloud-init requires it; AlmaLinux 10's doesn't.
+python3-jsonschema
 dracut-config-generic
 -dracut-config-rescue
 
 python3
 python3-pexpect
-wget
 
 # OSCAP and CIS compliance packages
+# The scanner and its content are only for the build:
+# scripts/remove-scan-tools.sh removes them after the scan.
 openscap-scanner
 scap-security-guide
 aide
@@ -66,6 +72,33 @@ systemd-journal-remote
 
 # No kdump: it builds an initramfs of its own at every boot.
 -kexec-tools
+
+# Anaconda adds these on its own. qemu-guest-agent is the platform-kvm
+# group's, which it adds when the build VM runs under KVM (but not under
+# TCG); XCP-ng's agent is xe-guest-utilities. For `lang` it adds the best
+# matching langpack, which brings only fonts. It picks from the packages the
+# exclusions here leave, so excluding langpacks-en alone only makes it take
+# langpacks-en_GB: exclude them all. glibc-langpack-en is the en_US locale
+# itself, which langpacks-en would otherwise pull in.
+-qemu-guest-agent
+-langpacks-*
+glibc-langpack-en
+
+# @core packages that a Xen VM has no use for. Logs go to journald, the
+# CIS profile's choice (with rsyslog running too, it fails
+# ensure_journald_and_rsyslog_not_active_together). --excludedocs leaves
+# man-db no man pages to index. The rest are bare-metal hardware tools:
+# the disks are Xen's, not SCSI, and net.ifnames=0 makes prefixdevname
+# a no-op.
+-rsyslog
+-man-db
+-lshw
+-kernel-tools
+-lsscsi
+-sg3_utils*
+-prefixdevname
+# Network teaming, which AlmaLinux 9 deprecates in favour of bonding.
+-NetworkManager-team
 
 # unnecessary firmware
 -alsa-*
