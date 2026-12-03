@@ -131,17 +131,32 @@ Setting the App up, once, in this order (the environment must exist, limited
 to `main`, before the workflow that names it is merged: a job naming a
 missing environment creates it, unrestricted):
 
-1. Protect what the App's token could otherwise write to. Only `main` has a
-   ruleset, and Contents: write reaches every other ref: add a tag ruleset
-   for `v*` and a branch ruleset for `image-digests`, neither with the App as
-   a bypass actor, and turn on immutable releases.
+1. Protect what the App's token could otherwise write to. Contents: write
+   reaches every ref a ruleset doesn't cover, so besides `main`'s, add these
+   rulesets, and turn on immutable releases:
+   - Tags: one that restricts creating any tag but `pre/*`, whose bypass
+     actor is the release App (under reproducible builds), and one that
+     blocks updating and deleting every tag, `pre/*` included, with no
+     bypass actor.
+   - `image-digests`: one that restricts creating and updating the branch,
+     whose bypass actor is the release App, and one that blocks deleting and
+     force-pushing it, with no bypass actor.
+   - `renovate/*`: one that restricts updating Renovate's branches, with
+     this App among its bypass actors, since it pushes the lockfile commits
+     there. That is the one ruleset this App bypasses.
+
+   Creating and updating can be bypassed; deleting, force-pushing and moving
+   a tag can't, by anyone. That split is what keeps a leaked release App
+   token from moving a release's tag or rewriting the ledger: it can only
+   add to them.
 2. In Settings → Environments, create an environment named `rpm-lock`, with
    Deployment branches set to "Selected branches" and only `main` allowed.
 3. Create a GitHub App (Settings → Developer settings → GitHub Apps → New):
    no webhook, no events, "Only on this account", and one repository
    permission, **Contents: Read and write** (Metadata: Read comes with it).
-   Install it on this repository only. Don't add it to any ruleset's bypass
-   list.
+   Never grant it **Workflows**: without it, its token can't put a workflow
+   file on any ref. Install it on this repository only. Add it to no
+   ruleset's bypass list but the `renovate/*` one (step 1).
 4. Generate a private key for it. In the `rpm-lock` environment, add the
    PEM as the secret `RPM_LOCK_APP_PRIVATE_KEY` and the App's Client ID as
    the variable `RPM_LOCK_APP_CLIENT_ID`, and the App's slug (the last part
@@ -237,6 +252,54 @@ When a rebuild differs, its runner is diffed against the release's. Every full
 release's digests, and every Release check build of main, are appended to
 `ledger.jsonl` on the `image-digests` branch, by commit
 (`scripts/release-ledger.py`).
+
+Rulesets (see package sources, step 1) keep release tags and the ledger to a
+second GitHub App, the release App: only it can create a tag other than a
+`pre/` one, or write the `image-digests` branch, and no one can move or
+delete a tag, or delete or force-push the ledger. A pre-release (a manual
+release from a branch other than `main`) is tagged `pre/<version>`, which
+any workflow's token may create, with the workflow's own token; its assets
+and build evidence still carry the version, `v0.<date>.<patch>-pre.<n>`.
+
+The release App's key is a secret of the `release` environment, which only
+`main` may use, and only three jobs ask for it: Release's draft job for a
+full release, which uses the App's token only to create the tag, and the
+ledger jobs of Release and Release check, which use it only to append, in a
+step of its own. `scripts/app-token.sh` mints a token for each job and
+revokes it at the job's end. Listing, uploading and publishing releases use
+the workflow's token. Setting it up, once:
+
+1. Create a GitHub App, as for the RPM lock App (see package sources): no
+   webhook, no events, "Only on this account", one repository permission,
+   **Contents: Read and write**, installed on this repository only. Never
+   grant it **Workflows**: without it, its token can't put a workflow file
+   on any ref. Don't reuse the RPM lock App: that one handles data from PR
+   branches.
+2. Make it the bypass actor (and the only one besides admins, if any) of
+   the rulesets that restrict creating tags and writing `image-digests`, and
+   of no other: not `main`'s, and not those that block moving or deleting
+   tags and deleting or force-pushing `image-digests`.
+3. Create an environment named `release`, Deployment branches "Selected
+   branches" with only `main` allowed. Add the App's private key as the
+   secret `RELEASE_APP_PRIVATE_KEY` and its Client ID as the variable
+   `RELEASE_APP_CLIENT_ID`. Unlike the workflow's token, an App's pushes do
+   start workflows; no workflow starts on a tag or on `image-digests`, so it
+   needn't be an allowed actor. Keep it that way: an `on: push` with `tags`,
+   or without `branches`, would start on every release tag and ledger
+   append.
+
+What this doesn't protect:
+
+- Releases. Rulesets don't cover them, so until a release is published, any
+  branch's workflow token can replace its draft's assets, a `.vhd.zst` with
+  its `.SHA256SUMS` included, and the publish job writes `release.json` from
+  what it downloads; it can also publish a release on an existing tag that
+  has none. The tag is protected; what users download is protected only once
+  the release is published, and so immutable.
+- Old commits. Re-running an old run on `main` runs that commit's scripts,
+  with the key, and anyone with write access can re-run.
+- `pre/` tags. Any branch can create them, and no one can delete them; junk
+  ones only use up pre-release numbers.
 
 Limits:
 

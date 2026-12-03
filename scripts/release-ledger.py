@@ -10,8 +10,10 @@ narrows attribution: what to release is decided from the published releases'
 assets, so a wrong entry can mislead triage but can't cause a release.
 
 Usage:
-  release-ledger.py from-release RELEASE_JSON > entries.jsonl
+  release-ledger.py from-release [--tag TAG] [--commit SHA] RELEASE_JSON > entries.jsonl
       One entry per image of a published release (scripts/release-json.py).
+      With --tag or --commit, fails unless the release is that tag, of that
+      commit.
   release-ledger.py entry --commit SHA --image IMAGE --vhd-sha256 D --content-digest D
                     --source SOURCE [--tag TAG] [--almalinux X.Y] [--run-url URL]
                     [--runner runner.txt] > entry.jsonl
@@ -36,9 +38,14 @@ append writes through GitHub's Git database API: it reads the branch's head,
 adds the lines to the file, and moves the branch to a new commit whose parent
 is that head, without force. If another run moved the branch in between, the
 update is refused and it starts again from the new head, so concurrent runs
-can't drop each other's lines. An entry the ledger already has (same build
-record; see KEY) isn't appended again, so re-running a job is safe. It also refuses to write when the file on the
-branch no longer parses. Commits made with GITHUB_TOKEN start no workflows.
+can't drop each other's lines; any other refusal, such as a ruleset's, fails
+with GitHub's message. An entry the ledger already has (same build record;
+see KEY) isn't appended again, so re-running a job is safe. It also refuses
+to write when the file on the branch no longer parses.
+
+The workflows append with the release App's token, the one token rulesets
+let write the branch. Unlike GITHUB_TOKEN's, an App's pushes start
+workflows: none starts on a push to image-digests, and none should.
 """
 
 from __future__ import annotations
@@ -70,6 +77,12 @@ it by hand.
 SHA1 = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 SOURCES = ("release", "check")
+# Only full releases are recorded; a check build has no tag.
+RELEASE_TAG = re.compile(r"^v0\.[1-9][0-9]{7}\.(0|[1-9][0-9]*)$")
+RUN_URL = re.compile(r"^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+$")
+ALMALINUX = re.compile(r"^[0-9]+\.[0-9]+$")
+RUNNER_KEY = re.compile(r"^[a-z0-9_]{1,64}$")
+RUNNER_VALUE = re.compile(r"^[\x20-\x7e]{0,500}$")
 
 
 def fail(msg: str) -> None:
@@ -132,6 +145,24 @@ def validate(entry: object) -> str | None:
             return f"{key} {entry.get(key)!r} isn't a SHA-256 digest"
     if entry.get("source") not in SOURCES:
         return f"source {entry.get('source')!r} isn't one of {', '.join(SOURCES)}"
+    tag = entry.get("tag")
+    if entry["source"] == "release" and not (isinstance(tag, str) and RELEASE_TAG.match(tag)):
+        return f"tag {tag!r} isn't a full release's v0.YYYYMMDD.N"
+    if entry["source"] == "check" and tag is not None:
+        return f"a check build has a tag, {tag!r}"
+    run_url = entry.get("run_url")
+    if run_url is not None and not (isinstance(run_url, str) and RUN_URL.match(run_url)):
+        return f"run_url {run_url!r} isn't a workflow run's URL"
+    almalinux = entry.get("almalinux")
+    if almalinux is not None and not (isinstance(almalinux, str) and ALMALINUX.match(almalinux)):
+        return f"almalinux {almalinux!r} isn't X.Y"
+    runner = entry.get("runner")
+    if runner is not None:
+        if not isinstance(runner, dict):
+            return "runner isn't a JSON object"
+        for k, v in runner.items():
+            if not RUNNER_KEY.match(k) or not (isinstance(v, str) and RUNNER_VALUE.match(v)):
+                return f"runner {k!r}: {v!r} isn't a short line of printable ASCII"
     if not isinstance(entry.get("recorded_at"), str):
         return "an entry has no recorded_at"
     return None
@@ -167,11 +198,15 @@ def parse_runner(path: str | None) -> dict[str, str] | None:
     return info
 
 
-def from_release(path: str) -> list[dict[str, object]]:
+def from_release(path: str, tag: str | None = None, commit: str | None = None) -> list[dict[str, object]]:
     with open(path, encoding="utf-8") as f:
         release = json.load(f)
     if release.get("schema") != 1:
         fail(f"{path}: unknown schema {release.get('schema')!r}")
+    if tag is not None and release.get("tag") != tag:
+        fail(f"{path} is for {release.get('tag')!r}, not {tag}")
+    if commit is not None and release.get("commit") != commit:
+        fail(f"{path} is for commit {release.get('commit')!r}, not {commit}")
     return [
         make_entry(
             commit=release["commit"],
@@ -281,12 +316,21 @@ def append_once(gh: GitHub, entries: list[dict[str, object]]) -> bool:
     if status < 300:
         print(f"Appended {count} entries to {BRANCH}:{FILE} in {created['sha']}")
         return True
-    # 422: the ref already exists, or the update isn't a fast-forward.
-    if status in (409, 422):
+    if moved(status, data):
         print(f"{BRANCH} moved while appending (HTTP {status}); trying again", file=sys.stderr)
         return False
     fail(f"update {BRANCH}: HTTP {status}: {data}")
     return False
+
+
+def moved(status: int, data: object) -> bool:
+    """Whether a refused ref update means the branch moved, rather than, say,
+    a ruleset or the token's permissions refusing it, which GitHub also
+    reports as 422."""
+    message = str(data.get("message", "")) if isinstance(data, dict) else ""
+    if status == 409:
+        return True
+    return status == 422 and ("fast forward" in message.lower() or "already exists" in message.lower())
 
 
 def append(path: str) -> None:
@@ -307,6 +351,8 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("from-release")
+    r.add_argument("--tag", help="fail unless release.json is for this tag")
+    r.add_argument("--commit", help="fail unless release.json is for this commit")
     r.add_argument("release_json")
     e = sub.add_parser("entry")
     e.add_argument("--commit", required=True)
@@ -325,7 +371,7 @@ def main() -> None:
     args = p.parse_args()
 
     if args.cmd == "from-release":
-        sys.stdout.write(dump(from_release(args.release_json)))
+        sys.stdout.write(dump(from_release(args.release_json, args.tag, args.commit)))
     elif args.cmd == "entry":
         entry = make_entry(
             commit=args.commit,

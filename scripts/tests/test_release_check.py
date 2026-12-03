@@ -602,7 +602,7 @@ class CliTest(unittest.TestCase):
         (self.snapshots / "check-alma10").mkdir(parents=True)  # a build that didn't finish
         p = subprocess.run(
             [sys.executable, str(SCRIPT), "ledger-entries", "--snapshots", str(self.snapshots)]
-            + ["--commit", SHA1, "--run-url", "https://example.org/runs/1"],
+            + ["--commit", SHA1, "--run-url", "https://github.com/owner/repo/actions/runs/1"],
             capture_output=True,
             text=True,
             check=True,

@@ -155,6 +155,8 @@ globs = [
   "verify-iso.sh",
   "keys/**",
   "scripts/release-*.sh",
+  # Mints the release App's token for the release and ledger jobs.
+  "scripts/app-token.sh",
   "scripts/boot-test.sh",
   "scripts/repro/**",
   # release-inputs.py, and the release.json and ledger scripts.

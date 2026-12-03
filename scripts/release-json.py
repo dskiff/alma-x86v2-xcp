@@ -197,9 +197,12 @@ def main() -> None:
     if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
         fail(f"--commit {args.commit!r} isn't a full commit SHA")
 
-    images = assets_by_image(args.assets, args.tag)
+    # Assets are named by the version: the tag, less the pre/ that a
+    # pre-release's tag starts with.
+    version = args.tag.removeprefix("pre/")
+    images = assets_by_image(args.assets, version)
     if not images:
-        fail(f"no assets for {args.tag} in {args.assets}")
+        fail(f"no assets for {version} in {args.assets}")
 
     base_images: dict[str, dict[str, str]] = {}
     if args.base and args.base_assets:
@@ -228,7 +231,7 @@ def main() -> None:
         "run_url": args.run_url or None,
         "reasons": reasons,
         "commits": commits(args.base, args.commit) if args.base else None,
-        "images": {i: image_record(i, images[i], args.tag, base_images.get(i), classification.get(i)) for i in order},
+        "images": {i: image_record(i, images[i], version, base_images.get(i), classification.get(i)) for i in order},
     }
     json.dump(record, sys.stdout, indent=2)
     sys.stdout.write("\n")

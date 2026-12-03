@@ -22,17 +22,20 @@ if [[ $# -ne 1 || ! -d "$1" ]]; then
 fi
 work=$(cd "$1" && pwd)
 tag=${TAG:?set TAG to the release tag}
+# The version names the assets and the title: the tag, less the pre/ that a
+# pre-release's tag starts with.
+release=${tag#pre/}
 base=${BASE:-}
 
 cd "$(dirname "$0")/.."
 
-# Evidence assets are <image>-<AlmaLinux version>-<tag>.evidence.tar.gz.
+# Evidence assets are <image>-<AlmaLinux version>-<version>.evidence.tar.gz.
 images=()
 versions=()
 for f in "${work}"/current/*.evidence.tar.gz; do
   [[ -e "${f}" ]] || continue
   name=${f##*/}
-  if [[ ! "${name}" =~ ^(alma[0-9]+)-([0-9]+\.[0-9]+)-${tag//./\\.}\.evidence\.tar\.gz$ ]]; then
+  if [[ ! "${name}" =~ ^(alma[0-9]+)-([0-9]+\.[0-9]+)-${release//./\\.}\.evidence\.tar\.gz$ ]]; then
     echo "ERROR: unexpected asset ${name}" >&2
     exit 1
   fi
@@ -129,7 +132,7 @@ titles=()
     image=${images[i]}
     version=${versions[i]}
     titles+=("${version}")
-    stem="${image}-${version}-${tag}"
+    stem="${image}-${version}-${release}"
     sums="${work}/current/${stem}.SHA256SUMS"
     if [[ ! -f "${sums}" ]]; then
       echo "ERROR: ${stem}.SHA256SUMS is missing" >&2
@@ -170,7 +173,7 @@ titles=()
         exit 1
       fi
       packages "${previous[0]}" >"${tmp}/old"
-      packages "${work}/current/${image}-${version}-${tag}.evidence.tar.gz" >"${tmp}/new"
+      packages "${work}/current/${image}-${version}-${release}.evidence.tar.gz" >"${tmp}/new"
       package_diff "${tmp}/old" "${tmp}/new" >"${tmp}/diff"
       updated=$(grep -c '^U' "${tmp}/diff" || true)
       added=$(grep -c '^A' "${tmp}/diff" || true)
@@ -199,4 +202,4 @@ titles=()
 } >"${work}/notes.md"
 
 joined=$(printf '%s, ' "${titles[@]}")
-echo "${tag} · AlmaLinux ${joined%, }" >"${work}/title"
+echo "${release} · AlmaLinux ${joined%, }" >"${work}/title"

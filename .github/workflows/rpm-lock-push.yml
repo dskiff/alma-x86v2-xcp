@@ -256,7 +256,10 @@ jobs:
       # An installation token for the App, minted here (an RS256 JWT signed
       # with the App's key, exchanged for a token scoped to this repository's
       # contents) rather than with another third-party action. The key never
-      # touches the disk. Revoked in the last step.
+      # touches the disk, and the JWT and token are on no command line.
+      # Revoked in the last step. scripts/app-token.sh mints the release
+      # App's token the same way; this job checks nothing out, so it can't
+      # run that script. A change to one belongs in the other.
       - name: Get the App's token
         id: token
         if: steps.plan.outputs.action == 'push'
@@ -269,20 +272,40 @@ jobs:
             exit 1
           fi
           b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+          # The key reaches openssl through a pipe, never the disk, with any
+          # carriage returns from a pasted PEM dropped. Checked first, so a
+          # wrong secret fails with a message that says so.
+          key() { printf '%s\n' "${PRIVATE_KEY}" | tr -d '\r'; }
+          if ! openssl pkey -in <(key) -noout 2>/dev/null; then
+            echo "::error::RPM_LOCK_APP_PRIVATE_KEY isn't a PEM private key; paste the whole .pem the App's settings downloaded, BEGIN and END lines included."
+            exit 1
+          fi
           now="$(date +%s)"
           header="$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)"
           payload="$(jq -cn --arg iss "${CLIENT_ID}" --argjson now "${now}" '{iat: ($now - 60), exp: ($now + 540), iss: $iss}' | b64url)"
-          signature="$(printf '%s.%s' "${header}" "${payload}" | openssl dgst -sha256 -sign <(printf '%s\n' "${PRIVATE_KEY}") -binary | b64url)"
+          signature="$(printf '%s.%s' "${header}" "${payload}" | openssl dgst -sha256 -sign <(key) -binary | b64url)"
           jwt="${header}.${payload}.${signature}"
-          api() { curl -fsS -H "Authorization: Bearer ${jwt}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "$@"; }
+          # A timeout, and retries on transient failures. curl reads the JWT
+          # from a pipe (printf is a builtin), so it's on no command line.
+          api() {
+            curl -fsS --max-time 30 --retry 3 --retry-connrefused \
+              -H @<(printf 'Authorization: Bearer %s\n' "${jwt}") \
+              -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "$@"
+          }
           slug="$(api "${GITHUB_API_URL}/app" | jq -r .slug)"
           if [[ "${slug}" != "${APP_SLUG}" ]]; then
             echo "::error::The rpm-lock environment's RPM_LOCK_APP_SLUG variable (${APP_SLUG:-unset}) isn't the App's slug, ${slug}."
             exit 1
           fi
-          installation="$(api "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/installation" | jq -r .id)"
-          token="$(api -X POST "${GITHUB_API_URL}/app/installations/${installation}/access_tokens" \
-            -d "$(jq -cn --arg repo "${GITHUB_REPOSITORY#*/}" '{repositories: [$repo], permissions: {contents: "write"}}')" | jq -r .token)"
+          if ! installation="$(api "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/installation" | jq -er .id)"; then
+            echo "::error::Couldn't find the App's installation on ${GITHUB_REPOSITORY}. A 404 above means the App isn't installed on it."
+            exit 1
+          fi
+          body="$(jq -cn --arg repo "${GITHUB_REPOSITORY#*/}" '{repositories: [$repo], permissions: {contents: "write"}}')"
+          if ! token="$(api -X POST "${GITHUB_API_URL}/app/installations/${installation}/access_tokens" -d "${body}" | jq -er .token)"; then
+            echo "::error::Couldn't get an installation token for the App. A 422 above means it lacks Contents: Read and write on ${GITHUB_REPOSITORY}."
+            exit 1
+          fi
           echo "::add-mask::${token}"
           echo "token=${token}" >> "$GITHUB_OUTPUT"
 
@@ -329,5 +352,9 @@ jobs:
         env:
           TOKEN: ${{ steps.token.outputs.token }}
         run: |
-          curl -fsS -X DELETE -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" \
-            "${GITHUB_API_URL}/installation/token" || true
+          if ! curl -fsS --max-time 30 --retry 3 --retry-connrefused -X DELETE \
+              -H @<(printf 'Authorization: Bearer %s\n' "${TOKEN}") \
+              -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" \
+              "${GITHUB_API_URL}/installation/token"; then
+            echo "::warning::Couldn't revoke the App's token; it expires within the hour"
+          fi
