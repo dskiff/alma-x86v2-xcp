@@ -6,7 +6,7 @@
 # Under TCG (the default), a newer instruction raises SIGILL. Under KVM (CI's
 # release builds), CPUID still reports Ivy Bridge, so Go's startup check fires,
 # but a binary that uses newer instructions without checking runs on the host.
-set -euo pipefail
+set -eux -o pipefail
 
 pkg=xe-guest-utilities-latest
 rpm -q "${pkg}"

@@ -3,8 +3,9 @@
 
 Usage: compare.py [--check] <snapshot A> <snapshot B>
 
-The snapshots are scripts/repro/snapshot.sh's output directories. The report (Markdown) goes to stdout. With --check, it exits
-1 when the two builds' VHDs differ, byte for byte or in their content digests
+The snapshots are scripts/repro/snapshot.sh's output directories. The
+report (Markdown) goes to stdout. With --check, it exits 1 when the two
+builds' VHDs differ, byte for byte or in their content digests
 (scripts/image-digest.sh), and 0 when both match; without, it always exits 0.
 The content digest says which part of the image differs; the VHD's bytes are
 what a release publishes.
@@ -41,11 +42,7 @@ def section(title: str) -> None:
 
 
 def text_diff(a: str, b: str, name: str, limit: int = DIFF_LINES) -> None:
-    lines = list(
-        difflib.unified_diff(
-            a.splitlines(), b.splitlines(), f"A/{name}", f"B/{name}", lineterm="", n=1
-        )
-    )
+    lines = list(difflib.unified_diff(a.splitlines(), b.splitlines(), f"A/{name}", f"B/{name}", lineterm="", n=1))
     if not lines:
         return
     print("```diff")
@@ -159,13 +156,19 @@ def digests(a_dir: str, b_dir: str) -> bool:
 
     def sums(d: str) -> dict:
         lines = read(os.path.join(d, "digest", "SHA256SUMS")).splitlines()
-        return {name: h for h, name in (l.split(maxsplit=1) for l in lines if l.strip())}
+        return {name: h for h, name in (line.split(maxsplit=1) for line in lines if line.strip())}
 
     sa, sb = sums(a_dir), sums(b_dir)
     for name in sorted(set(sa) | set(sb)):
         if sa.get(name) != sb.get(name):
             print(f"- `{name}`")
     return False
+
+
+def file_sums(snapshot: str) -> dict:
+    """files.sha256 as {name: digest}."""
+    lines = read(os.path.join(snapshot, "files.sha256")).splitlines()
+    return {name: h for h, name in (line.split(maxsplit=1) for line in lines if line.strip())}
 
 
 def main() -> None:
@@ -183,8 +186,9 @@ def main() -> None:
     same = digests(a_dir, b_dir)
 
     section("Build output files")
-    fa = dict(reversed(l.split(maxsplit=1)) for l in read(os.path.join(a_dir, "files.sha256")).splitlines())
-    fb = dict(reversed(l.split(maxsplit=1)) for l in read(os.path.join(b_dir, "files.sha256")).splitlines())
+    fa = file_sums(a_dir)
+    fb = file_sums(b_dir)
+
     # Build directories are named after the build, so compare by suffix.
     def norm(d: dict) -> dict:
         out = {}
@@ -206,8 +210,11 @@ def main() -> None:
 
     section("Disk layout")
     layout = os.path.join("digest", "layout")
-    small_files(os.path.join(a_dir, layout), os.path.join(b_dir, layout),
-                ["partitions.txt", "blkid.txt", "lvm.txt", "raw.sha256"])
+    small_files(
+        os.path.join(a_dir, layout),
+        os.path.join(b_dir, layout),
+        ["partitions.txt", "blkid.txt", "lvm.txt", "raw.sha256"],
+    )
 
     section("Build evidence")
     ev_a = os.path.join(a_dir, "evidence")

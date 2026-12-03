@@ -7,7 +7,7 @@
 #
 # The image itself is never written: the VM runs on a throwaway overlay.
 
-set -euo pipefail
+set -eux -o pipefail
 
 if [[ $# -ne 1 || ! -f "$1" ]]; then
   echo "Usage: $0 <image.vhd>" >&2

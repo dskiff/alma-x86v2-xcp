@@ -21,7 +21,7 @@
 # finalize.sh checks that the content digest (scripts/image-digest.sh) is
 # the same before and after, i.e. that this changed nothing a VM would see.
 
-set -euo pipefail
+set -eux -o pipefail
 
 if [[ $# -ne 2 || ! -f "$1" || ! "$2" =~ ^[1-9][0-9]+$ ]]; then
   echo "Usage: $0 <disk.raw> <epoch>" >&2

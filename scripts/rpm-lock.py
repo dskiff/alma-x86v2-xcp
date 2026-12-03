@@ -31,7 +31,6 @@ import hashlib
 import io
 import lzma
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -83,8 +82,8 @@ def read_repos(image):
     path = os.path.join(ROOT, "rpms", f"{image}.repos")
     repos = []
     with open(path) as f:
-        for line in f:
-            line = line.strip()
+        for raw_line in f:
+            line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
             name, url = line.split()
@@ -119,7 +118,7 @@ def primary(url, data):
     check(raw, kind, digest, url + loc)
     packages = {}
     for _, elem in ET.iterparse(io.BytesIO(decompress(raw))):
-        if elem.tag != "{%s}package" % COMMON_NS["c"]:
+        if elem.tag != f"{{{COMMON_NS['c']}}}package":
             continue
         name = elem.findtext("c:name", namespaces=COMMON_NS)
         arch = elem.findtext("c:arch", namespaces=COMMON_NS)
@@ -139,7 +138,7 @@ def installed(packages_txt):
     """The packages in an `rpm -qa` listing, as 'name-version-release.arch'."""
     with open(packages_txt) as f:
         # gpg-pubkey "packages" are the keys rpm imported, not packages.
-        return sorted({l.strip() for l in f if l.strip() and not l.startswith("gpg-pubkey-")})
+        return sorted({line.strip() for line in f if line.strip() and not line.startswith("gpg-pubkey-")})
 
 
 def lock(image, packages_txt):
@@ -243,6 +242,7 @@ def cached(cache, url, digest):
 def merge_comps(paths, out):
     """Merge comps files as dnf does: a group in several gets every file's
     packages; anything else (categories, environments) is the first's."""
+
     def root(path):
         with open(path, "rb") as f:
             return ET.fromstring(decompress(f.read()))
@@ -275,8 +275,7 @@ def merge_comps(paths, out):
 
 def fetch(image, out):
     repos, comps, rpms = read_lock(image)
-    cache = os.environ.get("RPM_CACHE") or os.path.join(
-        os.path.expanduser("~"), ".cache", "alma-x86v2-xcp", "rpms")
+    cache = os.environ.get("RPM_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "alma-x86v2-xcp", "rpms")
     if os.path.exists(out):
         shutil.rmtree(out)
     os.makedirs(os.path.join(out, "Packages"))

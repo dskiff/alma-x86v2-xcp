@@ -18,7 +18,7 @@
 # tag name from being reused, but no longer lists it) is the caller's to skip:
 # add it to the input and ask again.
 
-set -eu -o pipefail
+set -eux -o pipefail
 
 if [[ $# -ne 2 || ! "$1" =~ ^[1-9][0-9]{7}$ || ! "$2" =~ ^(true|false)$ ]]; then
   echo "Usage: $0 <YYYYMMDD> <true|false> < taken-tags" >&2

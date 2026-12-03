@@ -1,7 +1,7 @@
 #!/bin/bash
 # Collect the build's records so they ship next to the VHD. They describe the
 # build VM, so they don't belong inside the image itself.
-set -euxo pipefail
+set -eux -o pipefail
 
 evidence=/tmp/build-evidence
 

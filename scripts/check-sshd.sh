@@ -4,7 +4,7 @@
 # into sshd_config.d/ and strips the settings it manages from every drop-in), so
 # check the effective configuration after it. A clone's user-data can still turn
 # passwords on with ssh_pwauth (see the kickstart).
-set -euxo pipefail
+set -eux -o pipefail
 
 cfg=$(sshd -T)
 grep -x 'passwordauthentication no' <<<"${cfg}"

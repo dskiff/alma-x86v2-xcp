@@ -22,7 +22,7 @@
 # The timestamp everything is clamped to is the newest package's build time,
 # from the build evidence (scripts/collect-evidence.sh).
 
-set -euo pipefail
+set -eux -o pipefail
 
 if [[ $# -ne 2 || ! -d "$1" ]]; then
   echo "Usage: $0 <build dir> <image>" >&2

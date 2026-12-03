@@ -32,7 +32,7 @@
 # The disk is read through a throwaway raw copy, and every filesystem is
 # mounted read-only, so nothing here can change the image.
 
-set -euo pipefail
+set -eux -o pipefail
 
 if [[ $# -ne 2 || ! -f "$1" ]]; then
   echo "Usage: $0 <disk image> <out dir>" >&2

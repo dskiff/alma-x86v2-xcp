@@ -16,7 +16,7 @@
 # It needs no root, and the snapshot is a few tens of MB: CI uploads it from
 # each build's runner.
 
-set -euo pipefail
+set -eux -o pipefail
 
 if [[ $# -ne 2 || ! -d "$1" ]]; then
   echo "Usage: $0 <build dir> <out dir>" >&2

@@ -2,7 +2,7 @@
 # Seal the image: remove everything specific to this build VM so every clone
 # starts clean. This must be the last provisioner: the first boot, Packer's SSH
 # session and the CIS scan all create per-instance state.
-set -euxo pipefail
+set -eux -o pipefail
 
 # The CIS scan sets a 365-day maximum age and a 45-day INACTIVE period on every
 # account with a password, overriding the kickstart's "don't expire". Once the

@@ -10,7 +10,7 @@
 # unsigned packages and packages signed by any other key, not a source that
 # serves its own keys. Compare the key IDs it prints with the publishers'
 # fingerprints, which end in them.
-set -euo pipefail
+set -eux -o pipefail
 
 keydir=/etc/pki/rpm-gpg
 

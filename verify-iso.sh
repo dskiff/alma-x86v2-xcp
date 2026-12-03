@@ -10,7 +10,7 @@
 # the template's ISO with the template's digest. Packer then checks the ISO it
 # downloads against iso_checksum, which ties the image to AlmaLinux's key.
 
-set -eu -o pipefail
+set -eux -o pipefail
 
 cd "$(dirname "$0")"
 

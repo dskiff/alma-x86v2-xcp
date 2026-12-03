@@ -13,7 +13,8 @@
 # (A virtio port for Anaconda's log would be tidier, but any -device in a
 # template's qemuargs makes the qemu builder drop its own disk device.)
 
-set -uo pipefail
+# No -x: it would trace every serial line it copies into the job log.
+set -eu -o pipefail
 
 image=${1:?usage: watch-install.sh <image>}
 shopt -s nullglob
