@@ -1,0 +1,432 @@
+name: Release check
+
+# Decides whether main's images call for a release, by their hashes: build
+# each image from main, and compare it with the latest full release.
+#
+#   - The same .vhd as the release: nothing to release.
+#   - A different .vhd: rebuild the release's own tag on today's runner (the
+#     counterfactual: rebuild.yml, called as a reusable workflow). If that
+#     still gives the published bytes, the runner and upstream haven't moved,
+#     so the difference is the repo's, and the changes since the tag
+#     (release/inputs.toml, through scripts/release-inputs.py) say whether
+#     it releases. If it doesn't, the cause is usually outside the repo:
+#     drift. Two exceptions: the rebuild uses main's setup-build, so when
+#     that changed since the tag, nothing can be attributed (held); and when
+#     the tag still rebuilds but the table says nothing that can change the
+#     image changed, it's drift whose suspect is a misclassified path.
+#
+# scripts/release-check.py holds the rules and says what each outcome means.
+# Drift, a held release and a broken build each keep one GitHub issue open
+# (labels drift, release-held, build-broken): later runs comment on it when
+# the report changes, and a run that no longer finds it says so.
+#
+# Every build of main also goes into the image-digests ledger, so a PR's
+# preview (reproducibility.yml) and a drift report can say which commit an
+# image changed at.
+#
+# SHADOW MODE: for now this only reports what it would do, in the run's
+# summary and the issues (titled [shadow]). Its runs stay green unless a
+# build fails (main's, or the rebuild of the tag) or the check itself breaks;
+# a rebuild that differs is evidence, not a failure. release.yml's schedule
+# still makes the releases.
+# Once its verdicts have been right for a week or two, it takes over: it
+# calls the release itself, release.yml's Monday and ISO rules and
+# rebuild.yml's weekly schedule go, and a release's build has to match this
+# check's build of the same commit.
+
+on:
+  push:
+    branches: [main]
+  # Daily, with no new commits a proof that the latest release still
+  # rebuilds; it also covers a push run that failed or was replaced. After
+  # release.yml's daily 09:37 run, so a new release is checked the same day.
+  schedule:
+    - cron: "13 11 * * *"
+  workflow_dispatch:
+    inputs:
+      approve:
+        description: >-
+          Release whatever differs from the latest release, with this reason,
+          despite drift or a hold (accept-drift). Shadow mode only reports it.
+        required: false
+        type: string
+
+permissions: {}
+
+# One check at a time. A run waiting here is replaced by any newer one,
+# whatever started it. A replaced run on main is a commit without a ledger
+# entry (the daily run still checks main's head); a replaced manual run is
+# lost, approve reason and all; and a manual run on a branch can replace a
+# pending run on main, which then records nothing and raises no alerts.
+concurrency:
+  group: release-check
+  cancel-in-progress: false
+
+env:
+  GH_REPO: ${{ github.repository }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # check out the repo and download the release's assets
+      pull-requests: read # the labels of the PRs merged since the release
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      base-commit: ${{ steps.release.outputs.commit }}
+      same-commit: ${{ steps.release.outputs.same }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          # With tags and history: the changes since the release.
+          fetch-depth: 0
+
+      - name: Find the release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh api "repos/${GH_REPO}/releases/latest" --jq .tag_name)"
+          if [[ ! "${tag}" =~ ^v0\.[1-9][0-9]{7}\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::The latest release, '${tag}', isn't a v0.YYYYMMDD.N release"
+            exit 1
+          fi
+          commit="$(git rev-parse --verify "refs/tags/${tag}^{commit}")"
+          if ! git merge-base --is-ancestor "${commit}" HEAD; then
+            echo "::error::${GITHUB_SHA} doesn't descend from the latest release, ${tag}"
+            exit 1
+          fi
+          same=false
+          if [[ "${commit}" == "$(git rev-parse HEAD)" ]]; then
+            same=true
+          fi
+          echo "Checking ${GITHUB_SHA} against ${tag} (${commit})" | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "tag=${tag}"
+            echo "commit=${commit}"
+            echo "same=${same}"
+          } >> "$GITHUB_OUTPUT"
+
+      # The evidence holds the release's runner.txt, to diff a drifting
+      # build's runner against.
+      - name: Download the release's assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          plan="${RUNNER_TEMP}/plan"
+          gh release download "${TAG}" --dir "${plan}/base" \
+            --pattern '*.SHA256SUMS' --pattern '*.content-digest' --pattern '*.evidence.tar.gz'
+          ls -l "${plan}/base"
+
+      # What changed since the release, per image, and per commit with its
+      # PRs' labels (for Build tooling's image-change-expected rule).
+      - name: Classify the changes since the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          plan="${RUNNER_TEMP}/plan"
+          python3 scripts/release-inputs.py classify --summary "$GITHUB_STEP_SUMMARY" \
+            "${TAG}" HEAD >"${plan}/classification.json"
+          python3 scripts/release-check.py commits "${TAG}" HEAD >"${plan}/commits.json"
+          jq -r '.images | to_entries[] | "\(.key): \(.value.rule) (\(.value.reason))"' "${plan}/classification.json"
+          jq -r '.[] | "\(.sha[:12]) \(.subject) [\([.prs[]?.labels[]] | join(", "))]"' "${plan}/commits.json"
+
+      - name: Upload the plan
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-check-plan
+          path: ${{ runner.temp }}/plan/
+          retention-days: 30
+          if-no-files-found: error
+
+  # Independent of plan, so a failed release lookup still leaves the builds,
+  # and their ledger entries.
+  build:
+    # scripts/release-check.py's failures parses this name (job_kind).
+    name: Build ${{ matrix.image }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    permissions:
+      contents: read # check out the repo
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [alma9, alma10]
+    env:
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the build
+        uses: $/.github/actions/setup-build
+        with:
+          image: ${{ matrix.image }}
+
+      # As release.yml builds, without the release variable, which goes only
+      # into the build evidence's build_info.yaml.
+      - name: Build
+        env:
+          PKR_VAR_accelerator: kvm
+          PKR_VAR_memory: "4096"
+          FINALIZE_REQUIRE_NORMALIZE: "1"
+        run: |
+          scripts/repro/watch-install.sh "${IMAGE}" &
+          watcher=$!
+          trap 'pkill -P "${watcher}" || true; kill "${watcher}" 2>/dev/null || true' EXIT
+          PKR_VAR_cpus="$(nproc)" ./build.sh "${IMAGE}"
+
+      - name: Snapshot
+        run: |
+          snapshot="${RUNNER_TEMP}/snapshot"
+          scripts/repro/snapshot.sh output/alma_"${IMAGE#alma}"_*/ "${snapshot}"
+          scripts/repro/runner-info.sh "${snapshot}/runner.txt"
+          cat "${snapshot}/runner.txt"
+          {
+            echo "${IMAGE}: .vhd $(grep -E '\.vhd$' "${snapshot}/files.sha256" | cut -d' ' -f1)"
+            echo "${IMAGE}: content digest $(<"${snapshot}/digest/DIGEST")"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload snapshot
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: check-${{ matrix.image }}
+          path: ${{ runner.temp }}/snapshot/
+          retention-days: 30
+          if-no-files-found: error
+
+  # Which images differ from the release, and so need the counterfactual.
+  triage:
+    name: Triage
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # check out the repo
+    outputs:
+      images: ${{ steps.differs.outputs.images }}
+      needed: ${{ steps.differs.outputs.needed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the plan
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-check-plan
+          path: ${{ runner.temp }}/plan
+
+      # A build that failed has no snapshot; decide reports it.
+      - name: Download the snapshots
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: check-*
+          path: ${{ runner.temp }}/snapshots
+
+      - name: Which images differ
+        id: differs
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          BASE_COMMIT: ${{ needs.plan.outputs.base-commit }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/snapshots"
+          images="$(python3 scripts/release-check.py differs \
+            --base-dir "${RUNNER_TEMP}/plan/base" --base-tag "${TAG}" --base-commit "${BASE_COMMIT}" \
+            --head "${GITHUB_SHA}" --snapshots "${RUNNER_TEMP}/snapshots" | jq -c .images)"
+          echo "Differ from ${TAG}: ${images}"
+          {
+            echo "images=${images}"
+            echo "needed=$([[ "${images}" != "[]" ]] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+
+  # The release's tag, rebuilt on today's runner, for the images that differ.
+  counterfactual:
+    name: Counterfactual
+    needs: [plan, triage]
+    if: ${{ !cancelled() && needs.triage.outputs.needed == 'true' }}
+    permissions:
+      contents: read # check out the repo and download the release's assets
+    # A local reusable workflow runs from this run's own commit, as
+    # documented for ./ paths; the $/ form zizmor suggests is for actions.
+    uses: ./.github/workflows/rebuild.yml # zizmor: ignore[self-repository]
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      images: ${{ needs.triage.outputs.images }}
+      # A rebuild that differs is evidence for decide, not a failed run.
+      report-only: true
+
+  decide:
+    name: Decide
+    needs: [plan, build, triage, counterfactual]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.triage.result == 'success' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read # check out the repo and read the image-digests branch
+      actions: read # this run's failed jobs and their logs
+      issues: write # the drift, release-held and build-broken issues
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the plan
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-check-plan
+          path: ${{ runner.temp }}/plan
+
+      - name: Download the snapshots
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: check-*
+          path: ${{ runner.temp }}/snapshots
+
+      - name: Download the counterfactual
+        if: needs.triage.outputs.needed == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: rebuild-*
+          path: ${{ runner.temp }}/counterfactual
+
+      # For the report: where in the ledger an image first changed.
+      - name: Fetch the ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ledger="${RUNNER_TEMP}/ledger.jsonl"
+          if ! gh api -H "Accept: application/vnd.github.raw+json" \
+              "repos/${GH_REPO}/contents/ledger.jsonl?ref=image-digests" >"${ledger}"; then
+            echo "::warning::Couldn't read the image-digests ledger; the report won't say where an image first changed"
+            : >"${ledger}"
+          fi
+
+      # The jobs that failed, and the known causes in their logs.
+      - name: Find failures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          if ! python3 scripts/release-check.py failures --run-id "${RUN_ID}" >"${RUNNER_TEMP}/failures.json"; then
+            echo "::warning::Couldn't list this run's failed jobs; the report won't name their causes"
+            echo '[]' >"${RUNNER_TEMP}/failures.json"
+          fi
+          jq . "${RUNNER_TEMP}/failures.json"
+
+      - name: Decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          BASE_COMMIT: ${{ needs.plan.outputs.base-commit }}
+          APPROVE: ${{ inputs.approve }}
+          REBUILT: ${{ needs.triage.outputs.images }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/snapshots" "${RUNNER_TEMP}/counterfactual"
+          args=(--shadow)
+          drift="$(python3 scripts/release-check.py open-issue drift)"
+          if [[ -n "${drift}" ]]; then
+            args+=(--drift-open "${drift}")
+          fi
+          if [[ -n "${APPROVE}" ]]; then
+            args+=(--approve "${APPROVE}")
+          fi
+          python3 scripts/release-check.py decide "${args[@]}" \
+            --base-dir "${RUNNER_TEMP}/plan/base" --base-tag "${TAG}" --base-commit "${BASE_COMMIT}" \
+            --head "${GITHUB_SHA}" --classification "${RUNNER_TEMP}/plan/classification.json" \
+            --commits "${RUNNER_TEMP}/plan/commits.json" --failures "${RUNNER_TEMP}/failures.json" \
+            --snapshots "${RUNNER_TEMP}/snapshots" --counterfactual "${RUNNER_TEMP}/counterfactual" \
+            --counterfactual-images "${REBUILT}" \
+            --ledger "${RUNNER_TEMP}/ledger.jsonl" --run-url "${RUN_URL}" \
+            --summary "$GITHUB_STEP_SUMMARY" >"${RUNNER_TEMP}/outcome.json"
+
+      - name: Upload the outcome
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-check-outcome
+          path: ${{ runner.temp }}/outcome.json
+          retention-days: 90
+          if-no-files-found: error
+
+      # Off main (a manual run on a branch), the outcome is only reported. So
+      # is a re-run of an old run: once main has moved, a newer run is due or
+      # done, and its view of the issues is the current one.
+      - name: Raise or clear alerts
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          main="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha)"
+          if [[ "${main}" != "${GITHUB_SHA}" ]]; then
+            echo "::notice::main is at ${main} now, not ${GITHUB_SHA}: leaving the alerts to its run"
+            exit 0
+          fi
+          python3 scripts/release-check.py alert "${RUNNER_TEMP}/outcome.json"
+
+      # Shadow mode: a warning rather than a red run.
+      - name: Outcome
+        run: |
+          outcome="$(jq -r .outcome "${RUNNER_TEMP}/outcome.json")"
+          message="$(jq -r .message "${RUNNER_TEMP}/outcome.json")"
+          case "${outcome}" in
+            same|release|approved) echo "::notice::${message} (shadow mode: nothing released)" ;;
+            *) echo "::warning::${message} (shadow mode: nothing held or released)" ;;
+          esac
+
+  # Every finished build of main, in the image-digests ledger
+  # (scripts/release-ledger.py), whatever the outcome.
+  ledger:
+    name: Record in the ledger
+    needs: build
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # append to the image-digests branch
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the snapshots
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: check-*
+          path: ${{ runner.temp }}/snapshots
+
+      - name: Append to the ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          entries="${RUNNER_TEMP}/entries.jsonl"
+          mkdir -p "${RUNNER_TEMP}/snapshots"
+          python3 scripts/release-check.py ledger-entries --snapshots "${RUNNER_TEMP}/snapshots" \
+            --commit "${GITHUB_SHA}" --run-url "${RUN_URL}" >"${entries}"
+          if [[ ! -s "${entries}" ]]; then
+            echo "::warning::No build finished; nothing to record"
+            exit 0
+          fi
+          cat "${entries}"
+          python3 scripts/release-ledger.py append "${entries}"
