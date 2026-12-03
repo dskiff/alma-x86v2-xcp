@@ -5,41 +5,41 @@
       "last_modified": "2026-11-29T13:33:18Z",
       "resolved": "github:NixOS/nixpkgs/d9479961b0aad699cf4ab2f6b5b4d8751dabeaea?lastModified=1795959198&narHash=sha256-HunDlGCH5bjca3BHwRWYAEysLtHazGhqteeKXWH04Pk%3D"
     },
-    "packer@1.16.2": {
-      "last_modified": "2026-11-28T20:25:06Z",
-      "resolved": "github:NixOS/nixpkgs/9de57ddbd4f8f6001f08020a2db0187e2e499888#packer",
+    "packer@1.16.3": {
+      "last_modified": "2026-12-01T01:59:09Z",
+      "resolved": "github:NixOS/nixpkgs/478c8314389ef60a6286b825d8ab363ab62f73bd#packer",
       "source": "devbox-search",
-      "version": "1.16.2",
+      "version": "1.16.3",
       "systems": {
         "aarch64-darwin": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/q168wsdm9ks7yvm8x7f11z11a7l3d68s-packer-1.16.2",
+              "path": "/nix/store/76xc5p66r5mzanvhmnl53jp0bl96gwqv-packer-1.16.3",
               "default": true
             }
           ],
-          "store_path": "/nix/store/q168wsdm9ks7yvm8x7f11z11a7l3d68s-packer-1.16.2"
+          "store_path": "/nix/store/76xc5p66r5mzanvhmnl53jp0bl96gwqv-packer-1.16.3"
         },
         "aarch64-linux": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/r9x4k85g0939621pk4qw94yci2m5ga8z-packer-1.16.2",
+              "path": "/nix/store/qr2hpzvkj4a2wrkbhfa4zba619cvfz7c-packer-1.16.3",
               "default": true
             }
           ],
-          "store_path": "/nix/store/r9x4k85g0939621pk4qw94yci2m5ga8z-packer-1.16.2"
+          "store_path": "/nix/store/qr2hpzvkj4a2wrkbhfa4zba619cvfz7c-packer-1.16.3"
         },
         "x86_64-linux": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/8bp7cypspzm30x38kmb6y293zdfakw1q-packer-1.16.2",
+              "path": "/nix/store/x0qn2zc4amlsjsh9jdfif6bn3296vd9b-packer-1.16.3",
               "default": true
             }
           ],
-          "store_path": "/nix/store/8bp7cypspzm30x38kmb6y293zdfakw1q-packer-1.16.2"
+          "store_path": "/nix/store/x0qn2zc4amlsjsh9jdfif6bn3296vd9b-packer-1.16.3"
         }
       }
     },
