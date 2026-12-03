@@ -9,7 +9,11 @@ name: Release check
 #     still gives the published bytes, the runner and upstream haven't moved,
 #     so the difference is the repo's, and the changes since the tag
 #     (release/inputs.toml, through scripts/release-inputs.py) say whether
-#     it releases. If it doesn't, the cause is outside the repo: drift.
+#     it releases. If it doesn't, the cause is usually outside the repo:
+#     drift. Two exceptions: the rebuild uses main's setup-build, so when
+#     that changed since the tag, nothing can be attributed (held); and when
+#     the tag still rebuilds but the table says nothing that can change the
+#     image changed, it's drift whose suspect is a misclassified path.
 #
 # scripts/release-check.py holds the rules and says what each outcome means.
 # Drift, a held release and a broken build each keep one GitHub issue open
@@ -21,8 +25,10 @@ name: Release check
 # image changed at.
 #
 # SHADOW MODE: for now this only reports what it would do, in the run's
-# summary and the issues (titled [shadow]), and its runs stay green unless
-# the check itself breaks. release.yml's schedule still makes the releases.
+# summary and the issues (titled [shadow]). Its runs stay green unless a
+# build fails (main's, or the rebuild of the tag) or the check itself breaks;
+# a rebuild that differs is evidence, not a failure. release.yml's schedule
+# still makes the releases.
 # Once its verdicts have been right for a week or two, it takes over: it
 # calls the release itself, release.yml's Monday and ISO rules and
 # rebuild.yml's weekly schedule go, and a release's build has to match this
@@ -47,8 +53,11 @@ on:
 
 permissions: {}
 
-# One check at a time. A run waiting here is replaced by a newer one, which
-# checks a newer main: nothing is lost but a run.
+# One check at a time. A run waiting here is replaced by any newer one,
+# whatever started it. A replaced run on main is a commit without a ledger
+# entry (the daily run still checks main's head); a replaced manual run is
+# lost, approve reason and all; and a manual run on a branch can replace a
+# pending run on main, which then records nothing and raises no alerts.
 concurrency:
   group: release-check
   cancel-in-progress: false
@@ -140,9 +149,11 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  # Independent of plan, so a failed release lookup still leaves the builds,
+  # and their ledger entries.
   build:
+    # scripts/release-check.py's failures parses this name (job_kind).
     name: Build ${{ matrix.image }}
-    needs: plan
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     permissions:
@@ -200,7 +211,7 @@ jobs:
   triage:
     name: Triage
     needs: [plan, build]
-    if: always() && needs.plan.result == 'success'
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -232,17 +243,12 @@ jobs:
         id: differs
         env:
           TAG: ${{ needs.plan.outputs.tag }}
-          SAME_COMMIT: ${{ needs.plan.outputs.same-commit }}
+          BASE_COMMIT: ${{ needs.plan.outputs.base-commit }}
         run: |
-          args=()
-          if [[ "${SAME_COMMIT}" == true ]]; then
-            # The release's own commit: this build is the second build of it,
-            # and there's nothing to rebuild.
-            args+=(--same-commit)
-          fi
           mkdir -p "${RUNNER_TEMP}/snapshots"
-          images="$(python3 scripts/release-check.py differs "${args[@]}" \
-            --base-dir "${RUNNER_TEMP}/plan/base" --base-tag "${TAG}" --snapshots "${RUNNER_TEMP}/snapshots" | jq -c .images)"
+          images="$(python3 scripts/release-check.py differs \
+            --base-dir "${RUNNER_TEMP}/plan/base" --base-tag "${TAG}" --base-commit "${BASE_COMMIT}" \
+            --head "${GITHUB_SHA}" --snapshots "${RUNNER_TEMP}/snapshots" | jq -c .images)"
           echo "Differ from ${TAG}: ${images}"
           {
             echo "images=${images}"
@@ -253,7 +259,7 @@ jobs:
   counterfactual:
     name: Counterfactual
     needs: [plan, triage]
-    if: always() && needs.triage.outputs.needed == 'true'
+    if: ${{ !cancelled() && needs.triage.outputs.needed == 'true' }}
     permissions:
       contents: read # check out the repo and download the release's assets
     # A local reusable workflow runs from this run's own commit, as
@@ -262,11 +268,13 @@ jobs:
     with:
       tag: ${{ needs.plan.outputs.tag }}
       images: ${{ needs.triage.outputs.images }}
+      # A rebuild that differs is evidence for decide, not a failed run.
+      report-only: true
 
   decide:
     name: Decide
     needs: [plan, build, triage, counterfactual]
-    if: always() && needs.plan.result == 'success'
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.triage.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -330,12 +338,12 @@ jobs:
           TAG: ${{ needs.plan.outputs.tag }}
           BASE_COMMIT: ${{ needs.plan.outputs.base-commit }}
           APPROVE: ${{ inputs.approve }}
+          REBUILT: ${{ needs.triage.outputs.images }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p "${RUNNER_TEMP}/snapshots" "${RUNNER_TEMP}/counterfactual"
           args=(--shadow)
-          drift="$(gh api "repos/${GH_REPO}/issues?state=open&labels=drift&per_page=1&sort=created&direction=asc" \
-            --jq '[.[] | select(.pull_request | not)][0].number // empty')"
+          drift="$(python3 scripts/release-check.py open-issue drift)"
           if [[ -n "${drift}" ]]; then
             args+=(--drift-open "${drift}")
           fi
@@ -347,6 +355,7 @@ jobs:
             --head "${GITHUB_SHA}" --classification "${RUNNER_TEMP}/plan/classification.json" \
             --commits "${RUNNER_TEMP}/plan/commits.json" --failures "${RUNNER_TEMP}/failures.json" \
             --snapshots "${RUNNER_TEMP}/snapshots" --counterfactual "${RUNNER_TEMP}/counterfactual" \
+            --counterfactual-images "${REBUILT}" \
             --ledger "${RUNNER_TEMP}/ledger.jsonl" --run-url "${RUN_URL}" \
             --summary "$GITHUB_STEP_SUMMARY" >"${RUNNER_TEMP}/outcome.json"
 
@@ -358,12 +367,20 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-      # Off main (a manual run on a branch), the outcome is only reported.
+      # Off main (a manual run on a branch), the outcome is only reported. So
+      # is a re-run of an old run: once main has moved, a newer run is due or
+      # done, and its view of the issues is the current one.
       - name: Raise or clear alerts
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release-check.py alert "${RUNNER_TEMP}/outcome.json"
+        run: |
+          main="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha)"
+          if [[ "${main}" != "${GITHUB_SHA}" ]]; then
+            echo "::notice::main is at ${main} now, not ${GITHUB_SHA}: leaving the alerts to its run"
+            exit 0
+          fi
+          python3 scripts/release-check.py alert "${RUNNER_TEMP}/outcome.json"
 
       # Shadow mode: a warning rather than a red run.
       - name: Outcome
@@ -380,7 +397,7 @@ jobs:
   ledger:
     name: Record in the ledger
     needs: build
-    if: always() && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -404,21 +421,9 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           entries="${RUNNER_TEMP}/entries.jsonl"
-          : >"${entries}"
-          shopt -s nullglob
-          for snapshot in "${RUNNER_TEMP}"/snapshots/check-*/; do
-            image="$(basename "${snapshot}")"
-            image="${image#check-}"
-            vhd="$(grep -E '\.vhd$' "${snapshot}/files.sha256" | cut -d' ' -f1)"
-            args=()
-            version="$(sed -nE 's/^VERSION_ID="?([0-9]+\.[0-9]+)"?$/\1/p' "${snapshot}/evidence/os-release" 2>/dev/null || true)"
-            if [[ -n "${version}" ]]; then
-              args+=(--almalinux "${version}")
-            fi
-            python3 scripts/release-ledger.py entry "${args[@]}" --commit "${GITHUB_SHA}" --image "${image}" \
-              --vhd-sha256 "${vhd}" --content-digest "$(<"${snapshot}/digest/DIGEST")" \
-              --source check --run-url "${RUN_URL}" --runner "${snapshot}/runner.txt" >>"${entries}"
-          done
+          mkdir -p "${RUNNER_TEMP}/snapshots"
+          python3 scripts/release-check.py ledger-entries --snapshots "${RUNNER_TEMP}/snapshots" \
+            --commit "${GITHUB_SHA}" --run-url "${RUN_URL}" >"${entries}"
           if [[ ! -s "${entries}" ]]; then
             echo "::warning::No build finished; nothing to record"
             exit 0

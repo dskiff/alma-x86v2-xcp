@@ -151,9 +151,13 @@ What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
   rebuilds the release's tag too (the Rebuild release workflow, as the
   counterfactual): if the tag still gives the published bytes, the difference
   is the repo's, and the classes of the changes since the tag say whether it
-  releases; if it doesn't, the cause is outside the repo, which is drift
-  (`scripts/release-check.py` has the rules). Drift, a held release and a
-  broken build each keep a GitHub issue open, labelled `drift`,
+  releases; if it doesn't, the cause is usually outside the repo, which is
+  drift. Two exceptions: the rebuild uses main's setup-build, so when that
+  changed since the tag the difference can't be attributed and is held; and
+  when the tag still rebuilds but `release/inputs.toml` says nothing that can
+  change the image changed, it's drift whose likely cause is a misclassified
+  path (`scripts/release-check.py` has the rules). Drift, a held release and
+  a broken build each keep a GitHub issue open, labelled `drift`,
   `release-held` and `build-broken`. For now it runs in shadow mode: it only
   reports what it would do, and the Release workflow (the first and third
   Monday, and ISO changes) still makes the releases.

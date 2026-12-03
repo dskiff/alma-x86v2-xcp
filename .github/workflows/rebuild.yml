@@ -10,9 +10,9 @@ name: Rebuild release
 # Weekly, against the latest full release; or by hand, against any release.
 # The Release check workflow also calls it, as its counterfactual: when main's
 # image differs from the release's, a rebuild of the release's tag that still
-# matches puts the difference down to the repo. Each image's snapshots then
-# include a verdict file (match or differ), which the caller reads; an image
-# without one didn't finish its rebuild.
+# matches puts the difference down to the repo. It reads each image's rebuild
+# snapshot (rebuild-<image>/rebuild/) and judges it itself, so it calls this
+# with report-only: a rebuild that differs is evidence there, not a failure.
 # The release's own assets are the reference: its .SHA256SUMS (the .vhd's
 # digest) and .evidence.tar.gz (the content digest and its manifests), so
 # scripts/repro/compare.py can say which paths differ when the bytes do.
@@ -43,15 +43,20 @@ on:
         description: JSON list of the images to rebuild (default every image)
         required: false
         type: string
-        default: '["alma9", "alma10"]'
+      report-only:
+        description: Don't fail when a rebuild differs from the release; the caller judges the snapshots
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
-# A fixed name rather than github.workflow, which in a called workflow is the
-# caller's name: sharing the caller's group would make the two wait on each
-# other for ever.
+# Standalone runs share "rebuild-Rebuild release". In a called workflow,
+# github.workflow is the caller's name, so the Release check's counterfactuals
+# get "rebuild-Release check": they neither wait on standalone rebuilds nor
+# replace them, and the prefix keeps the group apart from the caller's own.
 concurrency:
-  group: rebuild-release-${{ github.event_name }}
+  group: rebuild-${{ github.workflow }}
   cancel-in-progress: false
 
 env:
@@ -89,6 +94,7 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
   rebuild:
+    # scripts/release-check.py's failures parses this name (job_kind).
     name: Rebuild ${{ matrix.image }}
     needs: release
     runs-on: ubuntu-26.04
@@ -154,8 +160,10 @@ jobs:
 
       # The whole report goes to the log; the step summary gets as much as fits
       # in its 1 MiB. Fails when the VHD or its content digest differs from
-      # the release's.
+      # the release's, unless report-only (the Release check's counterfactual).
       - name: Compare with the release
+        env:
+          REPORT_ONLY: ${{ inputs.report-only }}
         run: |
           snapshots="${RUNNER_TEMP}/snapshots"
           shopt -s nullglob
@@ -199,13 +207,9 @@ jobs:
             echo
             head -c 900000 "${RUNNER_TEMP}/report.md"
           } >> "$GITHUB_STEP_SUMMARY"
-          # For the release check: whether the release still rebuilds to its
-          # bytes. A content-digest-only difference counts as differ, as it
-          # fails this job.
-          if (( status == 0 )); then
-            echo match >"${snapshots}/verdict"
-          else
-            echo differ >"${snapshots}/verdict"
+          if (( status != 0 )) && [[ "${REPORT_ONLY}" == true ]]; then
+            echo "::notice::Today's rebuild of ${IMAGE} differs from ${TAG}; the caller judges it"
+            exit 0
           fi
           if (( status != 0 )); then
             verdict="$(grep -E -m2 'VHDs are|content digests differ' "${RUNNER_TEMP}/report.md" | tr '\n' ' ')"
