@@ -32,6 +32,11 @@ other outcome only informs, including drift (the image differs, but nothing
 that can change it did: the runner or upstream moved, not this PR; main's
 release check deals with that) and a missing baseline (an empty ledger).
 It exits 2 on any error, so a hold is told apart from a broken preview.
+
+A PR that changes Build tooling along with a class that can change the image
+(Packages, say) is held too: the image was going to change, so its change
+can't show whether the tooling did its part. The messages name only the
+classes that can change the image; the table lists every class.
 """
 
 from __future__ import annotations
@@ -108,6 +113,12 @@ def baseline(repo: Path, entries: list[dict], image: str, base_commit: str) -> t
 
 def titles(table, classes: dict) -> str:
     return ", ".join(table.classes[c]["title"] for c in classes) or "none"
+
+
+def phrase(table, classes, rule: str) -> str:
+    """The titles of the classes with this rule, as prose ("A, B and C"), or ""."""
+    names = [table.classes[c]["title"] for c in classes if table.classes[c]["rule"] == rule]
+    return ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else "".join(names)
 
 
 def judge(
@@ -197,21 +208,35 @@ def judge(
             "Main's release check reports it as drift"
         )
         return out
+    # Only the classes that can change the image explain a change: drift
+    # classes (docs, repository revisions) say nothing about it, so the
+    # messages below leave them out.
+    expected = phrase(table, pr["classes"], "release")
+    tooling = phrase(table, pr["classes"], "hold")
     if rule == "hold" and not labelled:
         out["outcome"] = "held"
         out["fail"] = enforce
         out["warn"] = not enforce
-        out["message"] = (
-            f"{image} differs from main's build ({depth}), and this PR changes {classes}, "
-            "which should leave the image as it is"
-        )
+        if expected:
+            # The image was going to change anyway, so its change can't show
+            # whether the tooling change did its part too.
+            out["message"] = (
+                f"{image} differs from main's build ({depth}). This PR changes {expected}, which can change "
+                f"the image, and also {tooling}, which should leave it as it is, so this can't tell whether "
+                f"the {tooling} change changed {image} too"
+            )
+        else:
+            out["message"] = (
+                f"{image} differs from main's build ({depth}), and this PR changes {tooling}, "
+                "which should leave the image as it is"
+            )
         if enforce:
-            out["message"] += f". If the change is expected, label the PR {LABEL} and re-run the failed jobs"
+            out["message"] += f". If that's expected, label the PR {LABEL} and re-run the failed jobs"
         return out
     out["outcome"] = "release"
-    out["message"] = f"this PR changes {image} ({depth}); class {classes}; will release when merged"
+    out["message"] = f"this PR changes {image} ({depth}) through {expected or tooling}; will release when merged"
     if rule == "hold":
-        out["message"] += f" (labelled {LABEL})"
+        out["message"] += f" ({tooling} changed{' too' if expected else ''}; labelled {LABEL})"
     return out
 
 
