@@ -1,0 +1,66 @@
+name: Set up an image build
+description: >-
+  Packer (the version devbox.json pins), QEMU and the image tools from
+  Ubuntu, KVM for the runner user, and Packer's plugins. What every workflow
+  that builds an image needs before it runs build.sh.
+
+inputs:
+  working-directory:
+    description: The checkout to build from, the one whose devbox.json and templates are used.
+    default: .
+
+runs:
+  using: composite
+  steps:
+    # devbox.json is the single source of truth for tool versions (and is
+    # what Renovate bumps), so CI uses the same Packer as `devbox shell`.
+    - name: Read Packer version from devbox.json
+      id: version
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        version="$(jq -er '.packages[] | select(startswith("packer@")) | ltrimstr("packer@")' devbox.json)"
+        echo "packer=${version}" >> "$GITHUB_OUTPUT"
+
+    # A tag, as in the workflows: .github/workflows/actions.lock pins it, for
+    # every workflow that uses this action, and the runner checks that pin.
+    - name: Setup Packer
+      uses: hashicorp/setup-packer@v3.4.0 # zizmor: ignore[unpinned-uses]
+      with:
+        version: ${{ steps.version.outputs.packer }}
+
+    # Ubuntu's QEMU rather than devbox's; the image doesn't depend on which
+    # QEMU builds it. LVM and xfsprogs are for scripts/normalize.sh and
+    # scripts/repack-xfs.sh (mkfs.xfs 6.18 or later), mtools and dosfstools
+    # for the boot test's seed disk, createrepo-c for the local repository
+    # scripts/rpm-lock.py builds, zstd for compressing the release's VHD and
+    # for scripts/rpm-lock.py.
+    - name: Install QEMU and tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y qemu-system-x86 qemu-utils zstd lvm2 xfsprogs createrepo-c mtools dosfstools
+
+    # The runners support KVM, but /dev/kvm is root-only by default.
+    - name: Enable KVM
+      shell: bash
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+          | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+        sudo udevadm settle
+        if [[ ! -w /dev/kvm ]]; then
+          echo "::error::/dev/kvm isn't available on this runner"
+          exit 1
+        fi
+
+    # Plugin discovery hits the GitHub API; authenticate so the shared
+    # per-IP anonymous rate limit can't fail the job. Scoped to this step
+    # only: build.sh's own `packer init` then finds the plugin installed.
+    - name: packer init
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PACKER_GITHUB_API_TOKEN: ${{ github.token }}
+      run: packer init .
