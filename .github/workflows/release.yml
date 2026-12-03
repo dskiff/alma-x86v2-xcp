@@ -107,13 +107,16 @@ jobs:
     timeout-minutes: 5
     # A full release (from main) creates its v* tag with the release App,
     # whose key is in this environment. A pre-release, from another branch,
-    # has no environment, and creates its tag (v*-pre.*, which the tag
-    # ruleset leaves out) with the workflow's token.
+    # has no environment, and creates its tag under pre/ (pre/<version>,
+    # which the tag ruleset on v* doesn't cover) with the workflow's token.
     environment: ${{ github.ref == 'refs/heads/main' && 'release' || '' }}
     permissions:
       contents: write # create a pre-release's tag, the draft release, delete stale drafts
     outputs:
+      # The git tag, and the version that names the assets: the same for a
+      # full release, the tag without pre/ for a pre-release.
       tag: ${{ steps.draft.outputs.tag }}
+      version: ${{ steps.draft.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -165,6 +168,7 @@ jobs:
     env:
       IMAGE: ${{ matrix.image }}
       TAG: ${{ needs.draft.outputs.tag }}
+      VERSION: ${{ needs.draft.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -188,7 +192,7 @@ jobs:
         env:
           PKR_VAR_accelerator: kvm
           PKR_VAR_memory: "4096"
-          PKR_VAR_release: ${{ env.TAG }}
+          PKR_VAR_release: ${{ env.VERSION }}
           # scripts/finalize.sh: fail rather than ship a VHD it couldn't normalize.
           FINALIZE_REQUIRE_NORMALIZE: "1"
         run: |
@@ -244,7 +248,7 @@ jobs:
             exit 1
           fi
 
-          name="${IMAGE}-${installed}-${TAG}"
+          name="${IMAGE}-${installed}-${VERSION}"
           dist="${RUNNER_TEMP}/dist"
           mkdir -p "${dist}"
 

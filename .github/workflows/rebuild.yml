@@ -76,6 +76,9 @@ jobs:
       contents: read # list this private repo's releases
     outputs:
       tag: ${{ steps.release.outputs.tag }}
+      # What the assets and the build evidence are named by: the tag, less
+      # the pre/ a pre-release's tag starts with.
+      version: ${{ steps.release.outputs.version }}
     steps:
       - name: Find the release
         id: release
@@ -86,13 +89,17 @@ jobs:
           if [[ -z "${TAG}" ]]; then
             TAG="$(gh api "repos/${GH_REPO}/releases/latest" --jq .tag_name)"
           fi
-          if [[ ! "${TAG}" =~ ^v0\.[1-9][0-9]{7}\.(0|[1-9][0-9]*)(-pre\.(0|[1-9][0-9]*))?$ ]]; then
-            echo "::error::'${TAG}' isn't a release tag (v0.YYYYMMDD.N)"
+          # Pre-releases are tagged pre/v0.YYYYMMDD.N-pre.M (the earliest
+          # without pre/).
+          if [[ ! "${TAG}" =~ ^v0\.[1-9][0-9]{7}\.(0|[1-9][0-9]*)(-pre\.(0|[1-9][0-9]*))?$ \
+            && ! "${TAG}" =~ ^pre/v0\.[1-9][0-9]{7}\.(0|[1-9][0-9]*)-pre\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::'${TAG}' isn't a release tag (v0.YYYYMMDD.N, or pre/v0.YYYYMMDD.N-pre.M)"
             exit 1
           fi
           gh release view "${TAG}" --json isDraft --jq 'if .isDraft then error("draft") else empty end'
           echo "Rebuilding ${TAG}" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#pre/}" >> "$GITHUB_OUTPUT"
 
   rebuild:
     # scripts/release-check.py's failures parses this name (job_kind).
@@ -110,6 +117,7 @@ jobs:
     env:
       IMAGE: ${{ matrix.image }}
       TAG: ${{ needs.release.outputs.tag }}
+      VERSION: ${{ needs.release.outputs.version }}
     steps:
       # This workflow's commit, for the comparison scripts.
       - name: Checkout tools
@@ -142,7 +150,7 @@ jobs:
         run: |
           assets="${RUNNER_TEMP}/release"
           gh release download "${TAG}" --dir "${assets}" \
-            --pattern "${IMAGE}-*-${TAG}.SHA256SUMS" --pattern "${IMAGE}-*-${TAG}.evidence.tar.gz"
+            --pattern "${IMAGE}-*-${VERSION}.SHA256SUMS" --pattern "${IMAGE}-*-${VERSION}.evidence.tar.gz"
           ls -l "${assets}"
 
       # As release.yml builds it, release variable included (it goes only into
@@ -152,7 +160,7 @@ jobs:
         env:
           PKR_VAR_accelerator: kvm
           PKR_VAR_memory: "4096"
-          PKR_VAR_release: ${{ env.TAG }}
+          PKR_VAR_release: ${{ env.VERSION }}
           FINALIZE_REQUIRE_NORMALIZE: "1"
         run: |
           ../tools/scripts/repro/watch-install.sh "${IMAGE}" &

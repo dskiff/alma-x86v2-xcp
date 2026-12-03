@@ -240,9 +240,10 @@ release's digests, and every Release check build of main, are appended to
 (`scripts/release-ledger.py`).
 
 Rulesets keep release tags and the ledger to a second GitHub App, the release
-App: `v*` tags (but not pre-release tags, `v*-pre.*`, which a manual release
-from a branch other than `main` creates with the workflow's own token) and the
-`image-digests` branch can only be written by it. Its key is a secret of the
+App: `v*` tags and the `image-digests` branch can only be written by it. A
+pre-release (a manual release from a branch other than `main`) is tagged
+`pre/<version>`, outside that ruleset, with the workflow's own token; its
+assets and build evidence still carry the version, `v0.<date>.<patch>-pre.<n>`. Its key is a secret of the
 `release` environment, which only `main` may use, and only three jobs ask for
 it: Release's draft job (tagging a full release) and the ledger jobs of
 Release and Release check (`scripts/app-token.sh` mints a token for each).
@@ -256,7 +257,7 @@ don't cover releases. Setting it up, once:
    never bypass a ruleset.
 2. Make it the bypass actor (and the only one besides admins, if any) of
    the tag ruleset and the `image-digests` branch ruleset, not of `main`'s.
-   The tag ruleset targets `refs/tags/v*` and excludes `refs/tags/v*-pre.*`.
+   The tag ruleset targets `refs/tags/v*`, which leaves `pre/` tags out.
 3. Create an environment named `release`, Deployment branches "Selected
    branches" with only `main` allowed. Add the App's private key as the
    secret `RELEASE_APP_PRIVATE_KEY` and its Client ID as the variable

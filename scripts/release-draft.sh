@@ -10,7 +10,13 @@
 #   SHA                the commit to tag
 #   BASE               the latest full release when the plan ran, or empty
 #   RUN_URL            this workflow run's URL, the same for every attempt
-#   GITHUB_OUTPUT      where tag=<tag> goes (default: stdout)
+#   GITHUB_OUTPUT      where tag=<tag> and version=<version> go (default:
+#                      stdout)
+#
+# A full release's tag is its version, v0.<date>.<patch>. A pre-release's is
+# pre/ and its version, pre/v0.<date>.<patch>-pre.<n>, so that a tag ruleset
+# on refs/tags/v* covers full releases only. The version names the assets
+# and goes into the build evidence either way.
 #
 # Until the publish job replaces them, a draft's notes are "Building in <run
 # URL>". That marks the drafts this workflow made, and which run made each:
@@ -41,6 +47,12 @@ cd "$(dirname "$0")/.."
 base=${BASE:-}
 out=${GITHUB_OUTPUT:-/dev/stdout}
 marker="Building in ${RUN_URL}"
+
+# Outputs a tag and its version.
+emit() {
+  echo "tag=$1" >>"${out}"
+  echo "version=${1#pre/}" >>"${out}"
+}
 
 # Tags and notes of the drafts this workflow made: their notes are exactly
 # the marker, so a hand-written draft is never touched.
@@ -74,7 +86,7 @@ if ((${#own[@]} == 1)); then
     exit 1
   fi
   echo "Reusing this run's draft ${tag}"
-  echo "tag=${tag}" >>"${out}"
+  emit "${tag}"
   exit 0
 fi
 
@@ -101,15 +113,23 @@ draft_exists() {
 }
 
 flags=(--draft --verify-tag --target "${SHA}" --notes "${marker}")
+prefix=
 if [[ "${PRERELEASE}" == true ]]; then
   flags+=(--prerelease)
+  prefix=pre/
 fi
 
-taken=$(gh api --paginate "repos/${GH_REPO}/git/matching-refs/tags/v0.${DATE}." \
-  --jq '.[].ref | ltrimstr("refs/tags/")')
+# Versions taken that day, full releases' and pre-releases'.
+taken=$(
+  for ns in "" pre/; do
+    gh api --paginate "repos/${GH_REPO}/git/matching-refs/tags/${ns}v0.${DATE}." \
+      --jq ".[].ref | ltrimstr(\"refs/tags/${ns}\")"
+  done
+)
 for _ in 1 2 3; do
-  tag=$(scripts/release-version.sh "${DATE}" "${PRERELEASE}" <<<"${taken}")
-  taken+=$'\n'"${tag}"
+  version=$(scripts/release-version.sh "${DATE}" "${PRERELEASE}" <<<"${taken}")
+  taken+=$'\n'"${version}"
+  tag="${prefix}${version}"
 
   if ! gh api --method POST "repos/${GH_REPO}/git/refs" \
     -f "ref=refs/tags/${tag}" -f "sha=${SHA}" >/dev/null; then
@@ -121,13 +141,13 @@ for _ in 1 2 3; do
   # A tag made a moment ago may not be visible to the releases API yet.
   for delay in 0 5 15; do
     sleep "${delay}"
-    if gh release create "${tag}" --title "${tag}" "${flags[@]}"; then
-      echo "tag=${tag}" >>"${out}"
+    if gh release create "${tag}" --title "${version}" "${flags[@]}"; then
+      emit "${tag}"
       exit 0
     fi
     if draft_exists "${tag}"; then
       echo "The draft for ${tag} was created despite the error"
-      echo "tag=${tag}" >>"${out}"
+      emit "${tag}"
       exit 0
     fi
   done
