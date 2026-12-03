@@ -49,11 +49,20 @@
 # run after a newer release would release the older commit under a higher
 # version, past the plan's check that the commit descends from the base.
 
-set -eux -o pipefail
+set -eu -o pipefail
+
+# xtrace prints expanded words and assignments, so the tokens are checked
+# before it's on, and the call that uses TAG_TOKEN turns it off: the job log
+# would otherwise hide them by masking alone.
+if [[ -z "${GH_TOKEN:-}" || -z "${TAG_TOKEN:-}" ]]; then
+  echo "::error::GH_TOKEN and TAG_TOKEN must both be set" >&2
+  exit 1
+fi
+set -x
 
 cd "$(dirname "$0")/.."
 
-: "${GH_REPO:?}" "${GH_TOKEN:?}" "${TAG_TOKEN:?}" "${DATE:?}" "${PRERELEASE:?}" "${SHA:?}" "${RUN_URL:?}"
+: "${GH_REPO:?}" "${DATE:?}" "${PRERELEASE:?}" "${SHA:?}" "${RUN_URL:?}"
 if [[ ! "${DATE}" =~ ^[1-9][0-9]{7}$ || ! "${PRERELEASE}" =~ ^(true|false)$ ]]; then
   echo "::error::DATE (${DATE}) or PRERELEASE (${PRERELEASE}) isn't what the plan outputs"
   exit 1
@@ -162,8 +171,13 @@ for _ in 1 2 3; do
   taken+=$'\n'"${version}"
   tag="${prefix}${version}"
 
-  if ! GH_TOKEN="${TAG_TOKEN}" gh api --method POST "repos/${GH_REPO}/git/refs" \
-    -f "ref=refs/tags/${tag}" -f "sha=${SHA}" >/dev/null; then
+  echo "Creating the tag ${tag} at ${SHA} with TAG_TOKEN"
+  { set +x; } 2>/dev/null
+  status=0
+  GH_TOKEN="${TAG_TOKEN}" gh api --method POST "repos/${GH_REPO}/git/refs" \
+    -f "ref=refs/tags/${tag}" -f "sha=${SHA}" >/dev/null || status=$?
+  set -x
+  if ((status != 0)); then
     echo "::warning::Couldn't create the tag ${tag}; trying the next version"
     continue
   fi
