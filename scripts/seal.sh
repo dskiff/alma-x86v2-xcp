@@ -106,14 +106,17 @@ grub2-editenv - list
 ls /boot/loader/entries
 
 # Hand freed blocks back to the disk image (disk_discard / disk_detect_zeroes =
-# unmap), which also drops most of the files deleted above from the published
-# image. A failed trim fails the build.
+# unmap), which keeps the qcow2, and so finalize.sh's copies of it, small. A
+# failed trim fails the build.
 # Trim each filesystem by path, not with -a: -a skips a disk that doesn't
 # advertise discard with no error, so it can trim nothing and exit 0.
 # Every filesystem in the kickstart is XFS.
-# Even a successful trim can't free part of a 64 KiB qcow2 cluster, so a small
-# deleted file that shares a cluster with live data stays in the image.
-# Overwrite anything secret before deleting it, as the host keys are above.
+# On a host that can repack (scripts/repack-xfs.sh), deleted files never reach
+# the VHD: each filesystem is rebuilt from its files on a discarded device.
+# Elsewhere the VHD is the trimmed disk, and a trim can't free part of a 64 KiB
+# qcow2 cluster, so a small deleted file that shares a cluster with live data
+# stays in it. Overwrite anything secret before deleting it, as the host keys
+# are above.
 findmnt -rn -t xfs -o TARGET | while read -r mnt; do fstrim -v "$mnt"; done
 
 # Last: remove the throwaway build key: use cloud-init to install per-VM keys.

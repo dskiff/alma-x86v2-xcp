@@ -5,7 +5,10 @@
 # Usage: sudo image-digest.sh <disk image> <out dir>     (<out dir> new or empty)
 #
 # <disk image> is anything qemu-img reads: the build's .vhd, or a release's
-# .vhd once decompressed. Two images have the same digest when they have:
+# .vhd once decompressed. It is read through a throwaway raw copy. It may
+# instead be a loop device that already holds the disk with vg0 active
+# (scripts/disk.sh), as scripts/finalize-disk.sh passes; the caller then
+# holds disk.sh's lock. Two images have the same digest when they have:
 #   - the same partition table, the same bytes before the first partition
 #     (the MBR and GRUB's core image), the same unused first partition and
 #     the same swap volume
@@ -29,12 +32,12 @@
 # Comparing two SHA256SUMS shows which part differs; scripts/repro/compare.py
 # shows which paths.
 #
-# The disk is read through a throwaway raw copy, and every filesystem is
-# mounted read-only, so nothing here can change the image.
+# Every filesystem is mounted read-only, and never replays its log, so
+# nothing here changes the disk.
 
 set -eux -o pipefail
 
-if [[ $# -ne 2 || ! -f "$1" ]]; then
+if [[ $# -ne 2 || ! (-f "$1" || -b "$1") ]]; then
   echo "Usage: $0 <disk image> <out dir>" >&2
   exit 2
 fi
@@ -51,35 +54,27 @@ fi
 mkdir -p "${out}/layout" "${out}/manifest"
 out=$(cd "${out}" && pwd)
 
+# shellcheck source=scripts/disk.sh
+source "${here}/disk.sh"
+
 work=$(mktemp -d)
 mnt="${work}/mnt"
 mkdir -p "${mnt}"
-loop=""
 cleanup() {
   set +e
   mountpoint -q "${mnt}" && umount "${mnt}"
-  if [[ -n "${loop}" ]]; then
-    vgchange --devices "${loop}p3" -an vg0 >/dev/null 2>&1
-    losetup -d "${loop}"
-  fi
+  disk_detach
   rm -rf "${work}"
 }
 trap cleanup EXIT
 
-qemu-img convert -O raw "${image}" "${work}/disk.raw"
-
-# Every image's volume group is vg0, and device-mapper names are global to
-# the host: wait for any other image being normalized or digested
-# (scripts/normalize.sh takes the same lock).
-exec 9>/run/lock/alma-x86v2-xcp-normalize.lock
-flock 9
-export LVM_SUPPRESS_FD_WARNINGS=1
-
-loop=$(losetup --find --show --partscan "${work}/disk.raw")
-udevadm settle
-# --devices: the host's LVM may only scan devices in its own devices file.
-vgchange --devices "${loop}p3" -ay vg0 >/dev/null
-udevadm settle
+if [[ -b "${image}" ]]; then
+  loop=${image}
+else
+  qemu-img convert -O raw "${image}" "${work}/disk.raw"
+  disk_attach "${work}/disk.raw"
+  loop=${disk_loop}
+fi
 
 sfdisk -d "${loop}" | sed "s|${loop}|DISK|g" >"${out}/layout/partitions.txt"
 

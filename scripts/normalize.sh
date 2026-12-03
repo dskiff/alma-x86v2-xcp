@@ -1,6 +1,9 @@
 #!/bin/bash
-# Normalize a finished image's raw disk, after its VM has powered off.
-# Usage: sudo normalize.sh <disk.raw> <epoch>
+# Normalize a finished image's disk, after its VM has powered off.
+# Usage: sudo normalize.sh <loop device> <epoch>
+#
+# <loop device> is the disk attached with vg0 active (scripts/disk.sh), as
+# scripts/finalize-disk.sh does.
 #
 # seal.sh cleans the image from inside the VM, but the VM goes on writing
 # while it shuts down: systemd saves a fresh random seed, chronyd its drift,
@@ -17,41 +20,21 @@
 
 set -eux -o pipefail
 
-if [[ $# -ne 2 || ! -f "$1" || ! "$2" =~ ^[1-9][0-9]+$ ]]; then
-  echo "Usage: $0 <disk.raw> <epoch>" >&2
+if [[ $# -ne 2 || ! -b "$1" || ! "$2" =~ ^[1-9][0-9]+$ ]]; then
+  echo "Usage: $0 <loop device> <epoch>" >&2
   exit 2
 fi
-raw=$1
+loop=$1
 epoch=$2
 here=$(cd "$(dirname "$0")" && pwd)
 
 mnt=$(mktemp -d)
-loop=""
 cleanup() {
   set +e
   mountpoint -q "${mnt}" && umount "${mnt}"
-  if [[ -n "${loop}" ]]; then
-    vgchange --devices "${loop}p3" -an vg0 >/dev/null 2>&1
-    losetup -d "${loop}"
-  fi
   rmdir "${mnt}"
 }
 trap cleanup EXIT
-
-# Every image's volume group is vg0, and device-mapper names (vg0-root) are
-# global to the host, so two images can't be normalized at once (./build.sh
-# builds both in parallel). Wait for the other one; the lock is released when
-# this script exits, after the cleanup.
-exec 9>/run/lock/alma-x86v2-xcp-normalize.lock
-flock 9
-# LVM's commands would warn about the lock's descriptor.
-export LVM_SUPPRESS_FD_WARNINGS=1
-
-loop=$(losetup --find --show --partscan "${raw}")
-udevadm settle
-# --devices: the host's LVM may only scan devices in its own devices file.
-vgchange --devices "${loop}p3" -ay vg0 >/dev/null
-udevadm settle
 
 # Rewrite a file in place, keeping its inode and so its SELinux label (this
 # host doesn't run SELinux, so a new file would have none).
@@ -120,4 +103,4 @@ for lv in root opt var logs auditlogs home; do
   normalize_fs "${lv}" "/dev/vg0/${lv}"
 done
 
-echo "Normalized ${raw} to $(date -u -d "@${epoch}" +%FT%TZ)"
+echo "Normalized ${loop} to $(date -u -d "@${epoch}" +%FT%TZ)"

@@ -3,9 +3,9 @@
 # (Fedora's EPEL 10 targets x86-64-v3) fails the image build instead of
 # silently failing on every VM.
 #
-# Under TCG (the default), a newer instruction raises SIGILL. Under KVM (CI's
-# release builds), CPUID still reports Ivy Bridge, so Go's startup check fires,
-# but a binary that uses newer instructions without checking runs on the host.
+# Under TCG (the default), a newer instruction raises SIGILL. Under KVM (every
+# CI build), CPUID still reports Ivy Bridge, so Go's startup check fires, but a
+# binary that uses newer instructions without checking runs on the host.
 set -eux -o pipefail
 
 pkg=xe-guest-utilities-latest
