@@ -74,6 +74,16 @@ normalize_fs() {
     python3 "${here}/rpmdb-times.py" "${rpmdb}" "${epoch}"
   fi
   case "${name}" in
+    root)
+      if [[ -f "${mnt}/etc/lvm/devices/system.devices" ]]; then
+        python3 "${here}/lvm-devices-file.py" "${mnt}/etc/lvm/devices/system.devices"
+      fi
+      # NetworkManager's copy of the build VM's DNS settings, which name the
+      # build host's search domains. A clone's NetworkManager writes its own.
+      if [[ -f "${mnt}/etc/resolv.conf" && ! -L "${mnt}/etc/resolv.conf" ]]; then
+        : >"${mnt}/etc/resolv.conf"
+      fi
+      ;;
     var)
       rm -f "${mnt}/lib/systemd/random-seed" \
         "${mnt}/lib/chrony/drift" \

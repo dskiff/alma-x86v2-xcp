@@ -5,9 +5,10 @@ Usage: compare.py [--check] <snapshot A> <snapshot B>
 
 The snapshots are scripts/repro/snapshot.sh's output directories, full or
 --content-only. The report (Markdown) goes to stdout. With --check, it exits
-1 when the two builds' content digests (scripts/image-digest.sh) differ, and
-0 when they match; without, it always exits 0. Differences outside the
-content digest, such as the VHD's own bytes, are reported either way.
+1 when the two builds' VHDs differ, byte for byte or in their content digests
+(scripts/image-digest.sh), and 0 when both match; without, it always exits 0.
+The content digest says which part of the image differs; the VHD's bytes are
+what a release publishes.
 """
 
 import difflib
@@ -26,8 +27,7 @@ EXPECTED = {
     "anaconda-post.log": "the build's throwaway SSH key",
     "oscap_arf.xml": "the scan's times",
     "oscap_report.html": "the scan's times",
-    "<build>.vhd": "XFS allocates differently on each build",
-    "SHA256SUMS": "the .vhd's digest",
+    "SHA256SUMS": "it names the .vhd, which is named after the build",
 }
 DIFF_LINES = 60
 MTIME_EXAMPLES = 40
@@ -83,6 +83,8 @@ def big_diff(a: str, b: str, name: str, limit: int) -> None:
 
 
 def expected(name: str) -> str:
+    if "content-digest/" in name:
+        return ""
     why = EXPECTED.get(os.path.basename(name))
     return f" (expected: {why})" if why else ""
 
@@ -259,6 +261,8 @@ def main() -> None:
         return out
 
     fa, fb = norm(fa), norm(fb)
+    same_vhd = fa.get("./<build>.vhd") is not None and fa.get("./<build>.vhd") == fb.get("./<build>.vhd")
+    print(f"The VHDs are {'byte for byte identical' if same_vhd else '**not identical**'}.\n")
     print("| file | identical |")
     print("|---|---|")
     for name in sorted(set(fa) | set(fb)):
@@ -298,7 +302,7 @@ def main() -> None:
     for fs in sorted(listdir(os.path.join(a_dir, manifests)) | listdir(os.path.join(b_dir, manifests))):
         filesystem(a_dir, b_dir, fs)
 
-    if check and not same:
+    if check and not (same and same_vhd):
         sys.exit(1)
 
 

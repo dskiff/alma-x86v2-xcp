@@ -13,8 +13,10 @@
 #   - in every filesystem, the same paths, with the same type, mode, owner,
 #     link count, size, content, link target, device number, extended
 #     attributes (SELinux labels among them) and mtime (scripts/manifest.py)
-# Where each filesystem put its files on the disk isn't part of it: XFS's
-# allocation differs from build to build, so the VHD's own bytes do too.
+# Where each filesystem put its files on the disk isn't part of it, so the
+# digest says what differs where two VHDs' bytes do. (Builds rebuild each
+# filesystem deterministically, scripts/repack-xfs.sh, so two builds of the
+# same commit have the same bytes too.)
 #
 # <out dir> gets:
 #   layout/partitions.txt  the partition table
@@ -99,7 +101,8 @@ for entry in "${devices[@]}"; do
   name=${entry%%:*}
   dev=${entry#*:}
   # -p: probe the device itself rather than read blkid's cache.
-  printf '%s: %s\n' "${name}" "$(blkid -p -o export "${dev}" 2>/dev/null | grep -v '^DEVNAME=' | sort | tr '\n' ' ')"
+  # DEVNAME and PART_ENTRY_DISK name the host's loop device, not the image.
+  printf '%s: %s\n' "${name}" "$(blkid -p -o export "${dev}" 2>/dev/null | grep -Ev '^(DEVNAME|PART_ENTRY_DISK)=' | sort | tr '\n' ' ')"
 done >"${out}/layout/blkid.txt"
 
 {

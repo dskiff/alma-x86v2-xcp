@@ -18,8 +18,8 @@
 #   tree/<fs>/      a copy of each filesystem, for diffing file contents
 #
 # --content-only needs no root, and its snapshot is a few tens of MB: CI
-# uploads it from each build's runner. The full snapshot is for chasing the
-# bytes that still differ between two VHDs, on one machine.
+# uploads it from each build's runner. The full snapshot is for finding
+# which blocks differ when two VHDs' bytes do, on one machine.
 #
 # The disk is converted to a raw sparse file and attached with losetup, which
 # every runner kernel has (nbd may not be). The copy is throwaway, so nothing

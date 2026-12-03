@@ -162,11 +162,13 @@ jobs:
           version: ${{ steps.version.outputs.packer }}
 
       # Ubuntu's QEMU rather than devbox's; the image doesn't depend on which
-      # QEMU builds it. LVM and xfsprogs are for scripts/normalize.sh.
+      # QEMU builds it. LVM and xfsprogs are for scripts/normalize.sh and
+      # scripts/repack-xfs.sh (mkfs.xfs 6.18 or later), mtools and dosfstools
+      # for the boot test's seed disk.
       - name: Install QEMU
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils zstd lvm2 xfsprogs createrepo-c
+          sudo apt-get install -y qemu-system-x86 qemu-utils zstd lvm2 xfsprogs createrepo-c mtools dosfstools
 
       # The runners support KVM, but /dev/kvm is root-only by default.
       - name: Enable KVM
@@ -216,13 +218,19 @@ jobs:
           trap 'pkill -P "${watcher}" || true; kill "${watcher}" 2>/dev/null || true' EXIT
           PKR_VAR_cpus="$(nproc)" ./build.sh "${IMAGE}"
 
+      # Boot the VHD about to be published, as a clone would first boot.
+      - name: Boot test
+        run: |
+          vhds=(output/"alma_${IMAGE#alma}"_*/*.vhd)
+          scripts/boot-test.sh "${vhds[0]}"
+
       # Release assets must be under 2 GiB, which the raw VHD may not be, so it
       # ships zstd-compressed. Each image also gets a checksum file (for the
       # .vhd and the .vhd.zst), its content digest (.content-digest, from
       # scripts/image-digest.sh), and a tarball of the rest of its build
       # directory: the build evidence, the content digest's manifests and the
-      # serial log. Two builds of the same commit have the same content
-      # digest, though not the same VHD bytes.
+      # serial log. Two builds of the same commit have the same VHD bytes,
+      # and so the same content digest.
       #
       # Assets are named <image>-<AlmaLinux version>-<release>, such as
       # alma9-9.9-v0.20261207.0.vhd.zst. The version is the one the image has

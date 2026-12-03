@@ -14,8 +14,11 @@
 #    VHD footer (scripts/vhd-footer.py), and writes SHA256SUMS.
 # 4. Writes the VHD's content digest to <build dir>/content-digest/
 #    (scripts/image-digest.sh), when it could normalize: two builds of the
-#    same commit and lockfile have the same digest, even though their VHDs'
-#    bytes differ.
+#    same commit and lockfile have the same digest.
+# Between 2 and 3, scripts/repack-xfs.sh rebuilds each XFS filesystem from
+# its own files, so the VHD's bytes are the same on every build too
+# (REPACK_XFS=0 skips it). Step 4 then checks the content digest is what it
+# was before repacking.
 #
 # The timestamp everything is clamped to is the newest package's build time,
 # from the build evidence (scripts/collect-evidence.sh).
@@ -58,11 +61,20 @@ can_normalize=false
 if [[ "$(uname -s)" == Linux ]] && { [[ ${EUID} -eq 0 ]] || sudo -n true 2>/dev/null; }; then
   can_normalize=true
 fi
+# As root, directly or through sudo.
+as_root() {
+  if [[ ${EUID} -eq 0 ]]; then "$@"; else sudo -n "$@"; fi
+}
+pre_digest=""
 if [[ "${can_normalize}" == true ]]; then
-  if [[ ${EUID} -eq 0 ]]; then
-    "${here}/normalize.sh" "${raw}" "${epoch}"
-  else
-    sudo -n "${here}/normalize.sh" "${raw}" "${epoch}"
+  as_root "${here}/normalize.sh" "${raw}" "${epoch}"
+  # Rebuild each XFS filesystem so the VHD's bytes are reproducible too
+  # (scripts/repack-xfs.sh), and check below that nothing a VM sees changed.
+  if [[ "${REPACK_XFS:-1}" == 1 ]]; then
+    pre_digest=$(mktemp -d)
+    rmdir "${pre_digest}"
+    as_root "${here}/image-digest.sh" "${raw}" "${pre_digest}"
+    as_root "${here}/repack-xfs.sh" "${raw}" "${epoch}"
   fi
 elif [[ "${FINALIZE_REQUIRE_NORMALIZE:-0}" == 1 ]]; then
   echo "ERROR: normalizing needs Linux and root (or passwordless sudo)" >&2
@@ -84,6 +96,18 @@ if [[ "${can_normalize}" == true ]]; then
   else
     sudo -n "${here}/image-digest.sh" "${vhd}" "${dir}/content-digest"
     sudo -n chown -R "$(id -u):$(id -g)" "${dir}/content-digest"
+  fi
+  if [[ -n "${pre_digest}" ]]; then
+    if ! diff -u "${pre_digest}/SHA256SUMS" "${dir}/content-digest/SHA256SUMS"; then
+      for part in layout/blkid.txt layout/lvm.txt layout/raw.sha256 "${pre_digest}"/manifest/*; do
+        part=${part#"${pre_digest}/"}
+        diff -u "${pre_digest}/${part}" "${dir}/content-digest/${part}" | head -40 || true
+      done
+      echo "ERROR: repacking the filesystems changed the image's content; differing parts above, manifests in ${pre_digest}" >&2
+      exit 1
+    fi
+    as_root rm -rf "${pre_digest}"
+    echo "Repacked; the content digest is unchanged"
   fi
 fi
 
