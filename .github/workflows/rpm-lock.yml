@@ -202,12 +202,30 @@ jobs:
           path: ${{ runner.temp }}/locks
           merge-multiple: true
 
+      # Most runs on a PR that isn't Renovate's change nothing, and need no
+      # token.
+      - name: Anything to push?
+        id: changed
+        env:
+          LOCKS: ${{ runner.temp }}/locks
+        run: |
+          cp "${LOCKS}"/*.lock rpms/
+          if git diff --quiet -- rpms/ && [[ -z "$(git ls-files --others -- rpms/)" ]]; then
+            echo "The lockfiles are up to date."
+            echo "push=false" >> "$GITHUB_OUTPUT"
+          else
+            git status --short -- rpms/
+            echo "push=true" >> "$GITHUB_OUTPUT"
+          fi
+          git checkout --quiet -- rpms/ && git clean -fdq -- rpms/
+
       # An installation token for the App, minted here (an RS256 JWT signed
       # with the App's key, exchanged for a token scoped to this repository's
       # contents) rather than with another third-party action. Revoked in the
       # last step.
       - name: Get the App's token
         id: token
+        if: steps.changed.outputs.push == 'true'
         env:
           CLIENT_ID: ${{ vars.RPM_LOCK_APP_CLIENT_ID }}
           PRIVATE_KEY: ${{ secrets.RPM_LOCK_APP_PRIVATE_KEY }}
@@ -233,6 +251,7 @@ jobs:
           echo "token=${token}" >> "$GITHUB_OUTPUT"
 
       - name: Commit and push
+        if: steps.changed.outputs.push == 'true'
         env:
           TOKEN: ${{ steps.token.outputs.token }}
           LOCKS: ${{ runner.temp }}/locks
