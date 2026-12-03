@@ -46,9 +46,9 @@ jobs:
           fetch-depth: 0
 
       # What goes into an image: the templates, build.sh, the kickstarts, the
-      # lockfiles and repositories, the scripts, this workflow, and the build
-      # setup it uses (.github/actions/setup-build). A manual run always
-      # builds.
+      # lockfiles and repositories, the scripts, this workflow, the build
+      # setup it uses (.github/actions/setup-build), and devbox.json, which
+      # pins the Packer that setup installs. A manual run always builds.
       - name: Does this change an image's inputs?
         id: changes
         env:
@@ -61,7 +61,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")"
-          inputs="$(grep -E '^(\.github/workflows/reproducibility\.yml|\.github/actions/setup-build/.*|[^/]+\.pkr\.hcl|build\.sh|http/.*|rpms/.*|scripts/.*)$' <<<"${changed}" || true)"
+          inputs="$(grep -E '^(\.github/workflows/reproducibility\.yml|\.github/actions/setup-build/.*|[^/]+\.pkr\.hcl|build\.sh|devbox\.json|http/.*|rpms/.*|scripts/.*)$' <<<"${changed}" || true)"
           if [[ -n "${inputs}" ]]; then
             echo "Image inputs changed:"
             sed 's/^/  /' <<<"${inputs}"
