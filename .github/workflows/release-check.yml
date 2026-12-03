@@ -400,8 +400,9 @@ jobs:
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    environment: release
     permissions:
-      contents: write # append to the image-digests branch
+      contents: read # check out the repo; the release App appends
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -415,9 +416,19 @@ jobs:
           pattern: check-*
           path: ${{ runner.temp }}/snapshots
 
+      # The release App's token: rulesets keep the image-digests branch to
+      # that App. Its key is in the release environment, which only main may
+      # use.
+      - name: Get the release App's token
+        id: token
+        env:
+          APP_CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: scripts/app-token.sh
+
       - name: Append to the ledger
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.token.outputs.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           entries="${RUNNER_TEMP}/entries.jsonl"
@@ -430,3 +441,11 @@ jobs:
           fi
           cat "${entries}"
           python3 scripts/release-ledger.py append "${entries}"
+
+      - name: Revoke the release App's token
+        if: always() && steps.token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          curl -fsS -X DELETE -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" \
+            "${GITHUB_API_URL}/installation/token" || true

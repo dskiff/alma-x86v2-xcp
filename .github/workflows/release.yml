@@ -105,8 +105,13 @@ jobs:
     needs: [plan, ci]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    # A full release (from main) creates its v* tag with the release App,
+    # whose key is in this environment. A pre-release, from another branch,
+    # has no environment, and creates its tag (v*-pre.*, which the tag
+    # ruleset leaves out) with the workflow's token.
+    environment: ${{ github.ref == 'refs/heads/main' && 'release' || '' }}
     permissions:
-      contents: write # create the tag and the draft release, delete stale drafts
+      contents: write # create a pre-release's tag, the draft release, delete stale drafts
     outputs:
       tag: ${{ steps.draft.outputs.tag }}
     steps:
@@ -115,16 +120,34 @@ jobs:
         with:
           persist-credentials: false
 
+      # The release App's token: rulesets keep v* tags to that App. Its key
+      # is in the release environment, which only main may use.
+      - name: Get the release App's token
+        id: token
+        if: github.ref == 'refs/heads/main'
+        env:
+          APP_CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: scripts/app-token.sh
+
       - name: Find or create the draft release
         id: draft
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.token.outputs.token || github.token }}
           DATE: ${{ needs.plan.outputs.date }}
           PRERELEASE: ${{ needs.plan.outputs.prerelease }}
           SHA: ${{ github.sha }}
           BASE: ${{ needs.plan.outputs.base }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: scripts/release-draft.sh
+
+      - name: Revoke the release App's token
+        if: always() && steps.token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          curl -fsS -X DELETE -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" \
+            "${GITHUB_API_URL}/installation/token" || true
 
   images:
     name: Image (${{ matrix.image }})
@@ -377,8 +400,9 @@ jobs:
     if: needs.plan.outputs.prerelease != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    environment: release
     permissions:
-      contents: write # append to the image-digests branch
+      contents: read # check out the repo and download release.json; the release App appends
     env:
       TAG: ${{ needs.draft.outputs.tag }}
     steps:
@@ -387,13 +411,32 @@ jobs:
         with:
           persist-credentials: false
 
+      # The release App's token: rulesets keep the image-digests branch to
+      # that App. Its key is in the release environment, which only main may
+      # use.
+      - name: Get the release App's token
+        id: token
+        env:
+          APP_CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: scripts/app-token.sh
+
       - name: Append to the ledger
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.token.outputs.token }}
         run: |
           work="${RUNNER_TEMP}/ledger"
           mkdir -p "${work}"
           gh release download "${TAG}" --dir "${work}" --pattern release.json
           python3 scripts/release-ledger.py from-release "${work}/release.json" >"${work}/entries.jsonl"
           cat "${work}/entries.jsonl"
-          python3 scripts/release-ledger.py append "${work}/entries.jsonl"
+          GH_TOKEN="${APP_TOKEN}" python3 scripts/release-ledger.py append "${work}/entries.jsonl"
+
+      - name: Revoke the release App's token
+        if: always() && steps.token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          curl -fsS -X DELETE -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" \
+            "${GITHUB_API_URL}/installation/token" || true

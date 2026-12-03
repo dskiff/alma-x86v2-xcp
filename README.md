@@ -133,8 +133,9 @@ missing environment creates it, unrestricted):
 
 1. Protect what the App's token could otherwise write to. Only `main` has a
    ruleset, and Contents: write reaches every other ref: add a tag ruleset
-   for `v*` and a branch ruleset for `image-digests`, neither with the App as
-   a bypass actor, and turn on immutable releases.
+   for `v*` and a branch ruleset for `image-digests`, neither with this App
+   as a bypass actor (the release App, under reproducible builds, is the one
+   that writes them), and turn on immutable releases.
 2. In Settings → Environments, create an environment named `rpm-lock`, with
    Deployment branches set to "Selected branches" and only `main` allowed.
 3. Create a GitHub App (Settings → Developer settings → GitHub Apps → New):
@@ -237,6 +238,30 @@ When a rebuild differs, its runner is diffed against the release's. Every full
 release's digests, and every Release check build of main, are appended to
 `ledger.jsonl` on the `image-digests` branch, by commit
 (`scripts/release-ledger.py`).
+
+Rulesets keep release tags and the ledger to a second GitHub App, the release
+App: `v*` tags (but not pre-release tags, `v*-pre.*`, which a manual release
+from a branch other than `main` creates with the workflow's own token) and the
+`image-digests` branch can only be written by it. Its key is a secret of the
+`release` environment, which only `main` may use, and only three jobs ask for
+it: Release's draft job (tagging a full release) and the ledger jobs of
+Release and Release check (`scripts/app-token.sh` mints a token for each).
+Uploading and publishing releases use the workflow's token, since rulesets
+don't cover releases. Setting it up, once:
+
+1. Create a GitHub App, as for the RPM lock App (see package sources): no
+   webhook, no events, "Only on this account", one repository permission,
+   **Contents: Read and write**, installed on this repository only. Don't
+   reuse the RPM lock App: that one handles data from PR branches and must
+   never bypass a ruleset.
+2. Make it the bypass actor (and the only one besides admins, if any) of
+   the tag ruleset and the `image-digests` branch ruleset, not of `main`'s.
+   The tag ruleset targets `refs/tags/v*` and excludes `refs/tags/v*-pre.*`.
+3. Create an environment named `release`, Deployment branches "Selected
+   branches" with only `main` allowed. Add the App's private key as the
+   secret `RELEASE_APP_PRIVATE_KEY` and its Client ID as the variable
+   `RELEASE_APP_CLIENT_ID`. Its pushes start no workflow, so it needn't be
+   an allowed actor.
 
 Limits:
 
