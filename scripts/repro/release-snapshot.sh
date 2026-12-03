@@ -1,6 +1,6 @@
 #!/bin/bash
 # Turn a published release's assets for one image into a snapshot, as
-# snapshot.sh --content-only writes for a build, so that compare.py can diff
+# snapshot.sh writes for a build, so that compare.py can diff
 # a rebuild against what the release published.
 # Usage: release-snapshot.sh <SHA256SUMS asset> <evidence.tar.gz asset> <out dir>
 #
@@ -10,7 +10,7 @@
 # build's own SHA256SUMS. The .vhd's digest comes from the SHA256SUMS asset,
 # so nothing here needs the multi-GB image.
 
-set -euo pipefail
+set -eux -o pipefail
 
 if [[ $# -ne 3 || ! -f "$1" || ! -f "$2" ]]; then
   echo "Usage: $0 <SHA256SUMS asset> <evidence.tar.gz asset> <out dir>" >&2
