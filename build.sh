@@ -2,7 +2,7 @@
 # Build a specific target or all targets (in parallel).
 # Usage: ./build.sh [alma9|alma10]
 
-set -eu -o pipefail
+set -eux -o pipefail
 
 # Rerun this script under a private ssh-agent, which holds the throwaway build
 # key below so that its private half never stays on disk. The agent exits

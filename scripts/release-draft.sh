@@ -33,7 +33,7 @@
 # run after a newer release would release the older commit under a higher
 # version, past the plan's check that the commit descends from the base.
 
-set -eu -o pipefail
+set -eux -o pipefail
 
 cd "$(dirname "$0")/.."
 

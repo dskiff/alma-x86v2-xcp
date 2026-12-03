@@ -14,7 +14,7 @@
 # happened and what changed inside each image: the packages.txt diff against
 # the previous full release.
 
-set -eu -o pipefail
+set -eux -o pipefail
 
 if [[ $# -ne 1 || ! -d "$1" ]]; then
   echo "Usage: TAG=<tag> BASE=<tag or empty> $0 <work dir>" >&2

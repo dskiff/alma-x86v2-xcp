@@ -15,7 +15,7 @@
 # Freed blocks needn't be trimmed here: scripts/repack-xfs.sh, which runs
 # next, recreates each filesystem, and mkfs.xfs discards the whole device.
 
-set -euo pipefail
+set -eux -o pipefail
 
 if [[ $# -ne 2 || ! -f "$1" || ! "$2" =~ ^[1-9][0-9]+$ ]]; then
   echo "Usage: $0 <disk.raw> <epoch>" >&2

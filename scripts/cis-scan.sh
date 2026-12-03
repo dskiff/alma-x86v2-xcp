@@ -12,7 +12,7 @@
 # repositories. The kickstarts install those packages already, so the
 # remediations find them; scripts/finalize.sh fails a locked build that
 # installed any package its lockfile doesn't list.
-set -euxo pipefail
+set -eux -o pipefail
 
 : "${DATASTREAM:?}"
 install -d -m 0755 /tmp/build-evidence

@@ -104,7 +104,8 @@ def main() -> None:
         for line in old:
             print(f"{path}: was {line.decode()}")
         seqno = re.search(rb"seqno = (\d+)", new)
-        print(f"{path}: metadata (seqno {seqno.group(1).decode() if seqno else '?'}) rewritten at the start of the ring")
+        seqno_text = seqno.group(1).decode() if seqno else "?"
+        print(f"{path}: metadata (seqno {seqno_text}) rewritten at the start of the ring")
 
 
 if __name__ == "__main__":

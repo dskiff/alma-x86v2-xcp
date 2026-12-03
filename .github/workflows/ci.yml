@@ -128,3 +128,9 @@ jobs:
 
       - name: shellcheck
         run: git ls-files -z -- '*.sh' | xargs -0 "${RUNNER_TEMP}/venv/bin/shellcheck"
+
+      # Settings in ruff.toml.
+      - name: ruff
+        run: |
+          "${RUNNER_TEMP}/venv/bin/ruff" check --output-format=github .
+          "${RUNNER_TEMP}/venv/bin/ruff" format --check --diff .

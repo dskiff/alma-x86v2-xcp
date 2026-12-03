@@ -34,7 +34,7 @@
 # Output: release, prerelease (true/false), date (YYYYMMDD), base (a tag, or
 # empty) and reasons (one per line). Needs the base's tag in the local clone.
 
-set -eu -o pipefail
+set -eux -o pipefail
 
 cd "$(dirname "$0")/.."
 

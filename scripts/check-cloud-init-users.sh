@@ -9,7 +9,7 @@
 # it also checks them against the account the kickstart created: a mismatch
 # would otherwise only show in the config, never on a VM.
 # User-data can still create users; this only checks the image's defaults.
-set -euxo pipefail
+set -eux -o pipefail
 
 python3 - <<'EOF'
 import grp
