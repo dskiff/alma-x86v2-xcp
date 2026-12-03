@@ -114,6 +114,53 @@ Fedora's EPEL 10 is built for x86_64_v3, so `alma10` uses AlmaLinux's v2 rebuild
 instead. That is a different publisher from Fedora EPEL: AlmaLinux, not the
 Fedora Project, builds those packages.
 
+## reproducible builds
+
+Building the same commit twice gives the same `.vhd`, byte for byte: the same
+SHA-256, whenever and on whichever runner it's built. Packages come from the
+lockfiles; `scripts/normalize.sh` clamps every timestamp to the newest
+package's build time and removes what the VM wrote while it shut down; and
+`scripts/repack-xfs.sh` rebuilds each filesystem so its files land in the same
+place on the disk every time.
+
+What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
+
+- The Reproducibility workflow builds each image twice, side by side, on every
+  PR that changes an image's inputs, and fails if the two differ. Its
+  `Reproducible` check is the one to require.
+- The Rebuild release workflow rebuilds the latest release from its tag every
+  week, and fails if either image differs from what the release published.
+  That catches what a side-by-side build can't: anything that depends on the
+  date, or on the runner's tools as they're updated.
+
+The build evidence isn't part of the image, and some of it differs on every
+build: `build_info.yaml` (the build's time and release), `anaconda-post.log`
+(the build's throwaway SSH key) and the CIS scan's `oscap_arf.xml` and
+`oscap_report.html` (the scan's times). So does the `.vhd.zst`, if zstd's
+output changes. The `.vhd` and `.content-digest` are what to compare.
+
+To check a release, decompress its `.vhd.zst` and compare `sha256sum` of the
+`.vhd` with the release notes and the `.SHA256SUMS` asset. To check a build of
+your own, compare its `.vhd`'s SHA-256 with the release's. Where they differ,
+`scripts/image-digest.sh <vhd> <dir>` computes the content digest, and its
+manifests say which paths differ (`scripts/repro/compare.py` diffs two).
+
+Limits:
+
+- The bytes depend on the build host's `mkfs.xfs` (xfsprogs 6.18 or later is
+  required), which lays out the filesystems: a new xfsprogs can change the
+  `.vhd`'s bytes but not the content digest. `REPACK_XFS=0` skips the repack,
+  for hosts without it; the content digest is still reproducible.
+- Normalizing needs Linux and root (`sudo`). Elsewhere, such as on macOS, the
+  build works but isn't reproducible.
+- A rebuild needs every locked package and the boot ISO still to be
+  downloadable. AlmaLinux moves them to vault.almalinux.org at each point
+  release (the templates would need the new URL), and EPEL deletes old
+  versions soon after an update, so an old release may no longer build. The
+  package cache (`~/.cache/alma-x86v2-xcp/rpms`) keeps what a host has
+  downloaded.
+- `v0.20261124.0` and earlier predate byte-identical builds.
+
 ## AI disclosure
 
 Early versions of this were pre-LLM, but in the last few years there have
