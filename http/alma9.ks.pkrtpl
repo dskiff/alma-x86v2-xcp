@@ -70,11 +70,13 @@ systemd-journal-remote
 
 # Anaconda adds these on its own. qemu-guest-agent is the platform-kvm
 # group's, which it adds when the build VM runs under KVM (but not under
-# TCG); XCP-ng's agent is xe-guest-utilities. langpacks-en is for `lang`,
-# and brings only fonts. glibc-langpack-en is the en_US locale itself:
-# listed, it doesn't depend on langpacks-en to pull it in.
+# TCG); XCP-ng's agent is xe-guest-utilities. For `lang` it adds the best
+# matching langpack, which brings only fonts. It picks from the packages the
+# exclusions here leave, so excluding langpacks-en alone only makes it take
+# langpacks-en_GB: exclude them all. glibc-langpack-en is the en_US locale
+# itself, which langpacks-en would otherwise pull in.
 -qemu-guest-agent
--langpacks-en
+-langpacks-*
 glibc-langpack-en
 
 # @core packages that a Xen VM has no use for. Logs go to journald, the
