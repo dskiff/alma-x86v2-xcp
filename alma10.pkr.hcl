@@ -65,7 +65,11 @@ source "qemu" "alma10" {
   disk_interface     = "virtio-scsi"
   disk_discard       = "unmap"
   disk_detect_zeroes = "unmap"
-  disk_compression   = true
+
+  # The qcow2 is only finalize.sh's input, which converts it to raw at once:
+  # recompressing it (another full copy of the disk) would only cost time.
+  disk_compression = false
+  skip_compaction  = true
 
   format           = "qcow2"
   output_directory = "output/alma_10_${local.build_id}"

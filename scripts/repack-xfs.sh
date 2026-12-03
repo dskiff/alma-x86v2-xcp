@@ -1,7 +1,10 @@
 #!/bin/bash
-# Rebuild every XFS filesystem of a normalized raw disk from its own files, so
+# Rebuild every XFS filesystem of a normalized disk from its own files, so
 # that where XFS puts them on the disk is the same on every build.
-# Usage: sudo repack-xfs.sh <disk.raw> <epoch>
+# Usage: sudo repack-xfs.sh <loop device>
+#
+# <loop device> is the disk attached with vg0 active (scripts/disk.sh), as
+# scripts/finalize-disk.sh does, after scripts/normalize.sh.
 #
 # The installer's XFS allocates in whatever order and from whatever CPU the
 # install's writes happened to come, so two builds with identical files have
@@ -13,23 +16,19 @@
 # mtime: mkfs.xfs then lays the files out the same way every time, gives
 # every inode the same generation number, and sets every atime, ctime and
 # birth time (and the root's mtime) to that time. Other mtimes, modes,
-# owners, xattrs (SELinux labels), hard links and holes are kept.
+# owners, xattrs (SELinux labels), hard links and holes are kept. mkfs.xfs
+# discards the whole device first, so blocks no file uses read as zeros.
 #
-# Last, it rewrites the LVM metadata area with fixed commit stamps
-# (scripts/lvm-metadata.py <epoch>): the only other bytes that differ.
-#
-# finalize.sh checks that the content digest (scripts/image-digest.sh) is
-# the same before and after, i.e. that this changed nothing a VM would see.
+# The LVM metadata's commit stamps also differ between builds;
+# scripts/finalize-disk.sh fixes them next (scripts/lvm-metadata.py).
 
 set -eux -o pipefail
 
-if [[ $# -ne 2 || ! -f "$1" || ! "$2" =~ ^[1-9][0-9]+$ ]]; then
-  echo "Usage: $0 <disk.raw> <epoch>" >&2
+if [[ $# -ne 1 || ! -b "$1" ]]; then
+  echo "Usage: $0 <loop device>" >&2
   exit 2
 fi
-raw=$1
-epoch=$2
-here=$(cd "$(dirname "$0")" && pwd)
+loop=$1
 
 version=$(mkfs.xfs -V | sed -nE 's/^mkfs\.xfs version ([0-9]+)\.([0-9]+).*/\1 \2/p')
 read -r major minor <<<"${version}"
@@ -42,28 +41,13 @@ work=$(mktemp -d)
 mnt="${work}/mnt"
 tree="${work}/tree"
 mkdir -p "${mnt}" "${tree}"
-loop=""
 cleanup() {
   set +e
   mountpoint -q "${mnt}" && umount "${mnt}"
   mountpoint -q "${tree}" && umount "${tree}"
-  if [[ -n "${loop}" ]]; then
-    vgchange --devices "${loop}p3" -an vg0 >/dev/null 2>&1
-    losetup -d "${loop}"
-  fi
   rm -rf "${work}"
 }
 trap cleanup EXIT
-
-# As in normalize.sh: one image at a time on this host.
-exec 9>/run/lock/alma-x86v2-xcp-normalize.lock
-flock 9
-export LVM_SUPPRESS_FD_WARNINGS=1
-
-loop=$(losetup --find --show --partscan "${raw}")
-udevadm settle
-vgchange --devices "${loop}p3" -ay vg0 >/dev/null
-udevadm settle
 
 # The value of key=<value> in xfs_info's output.
 info_value() { # <xfs_info output> <key>
@@ -117,7 +101,6 @@ repack() { # <name> <device>
     -p "file=${tree}"
   )
   if [[ -n "${label}" ]]; then args+=(-L "${label}"); fi
-  # mkfs.xfs discards the whole device first, so the old blocks read as zeros.
   SOURCE_DATE_EPOCH=${sde} DETERMINISTIC_SEED=1 mkfs.xfs "${args[@]}" "${dev}"
   umount "${tree}"
   echo "Repacked ${name}"
@@ -127,7 +110,3 @@ repack boot "${loop}p2"
 for lv in root opt var logs auditlogs home; do
   repack "${lv}" "/dev/vg0/${lv}"
 done
-
-vgchange --devices "${loop}p3" -an vg0 >/dev/null
-udevadm settle
-python3 "${here}/lvm-metadata.py" "${loop}p3" "${epoch}"
