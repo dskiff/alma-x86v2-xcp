@@ -1,0 +1,68 @@
+#!/bin/bash
+# Record the build host's details that can change an image's bytes without a
+# change to the repository: the runner image, kernel, CPU, and the versions of
+# the host tools that write the disk (QEMU, xfsprogs, LVM) and of Packer.
+# Usage: runner-info.sh <out file>
+#
+# Writes one "key: value" line per detail, in a fixed order, so two hosts'
+# files diff line by line. A detail the host can't report is "unknown" rather
+# than missing. The release ships it as runner.txt in each image's evidence
+# tarball and in release.json, the Reproducibility and Rebuild release
+# workflows put it in their snapshots, and the image-digests ledger records it
+# with each build, so a report of drift can say which of these moved.
+#
+# ImageOS and ImageVersion are set by GitHub's hosted runners, such as
+# ubuntu26 and 20261130.1; elsewhere they are "unknown".
+
+set -eu -o pipefail
+
+if [[ $# -ne 1 ]]; then
+  echo "Usage: $0 <out file>" >&2
+  exit 2
+fi
+out=$1
+
+# The first line of a command's output, or "unknown" when it fails or prints
+# nothing.
+first_line() {
+  local line
+  line=$("$@" 2>/dev/null | head -n 1 || true)
+  echo "${line:-unknown}"
+}
+
+# A Debian package's installed version, or "unknown" when it isn't installed
+# or the host has no dpkg.
+deb_version() {
+  local v
+  v=$(dpkg-query -W -f='${Version}' "$1" 2>/dev/null || true)
+  echo "${v:-unknown}"
+}
+
+# lvm needs root for some commands, but not for version; sudo -n in case the
+# host has no lvm on the user's PATH.
+lvm_version() {
+  local v
+  v=$({ lvm version 2>/dev/null || sudo -n lvm version 2>/dev/null || true; } \
+    | sed -nE 's/^[[:space:]]*LVM version:[[:space:]]*//p' | head -n 1)
+  echo "${v:-unknown}"
+}
+
+cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -n 1 || true)
+
+{
+  echo "image_os: ${ImageOS:-unknown}"
+  echo "image_version: ${ImageVersion:-unknown}"
+  echo "kernel: $(uname -r)"
+  echo "cpu: ${cpu:-unknown}"
+  echo "cpus: $(nproc)"
+  echo "kvm: $([[ -w /dev/kvm ]] && echo yes || echo no)"
+  echo "qemu: $(first_line qemu-system-x86_64 --version)"
+  echo "qemu_img: $(first_line qemu-img --version)"
+  echo "mkfs_xfs: $(first_line mkfs.xfs -V)"
+  echo "lvm: $(lvm_version)"
+  echo "packer: $(first_line packer version)"
+  echo "deb_qemu_system_x86: $(deb_version qemu-system-x86)"
+  echo "deb_qemu_utils: $(deb_version qemu-utils)"
+  echo "deb_xfsprogs: $(deb_version xfsprogs)"
+  echo "deb_lvm2: $(deb_version lvm2)"
+} >"${out}"

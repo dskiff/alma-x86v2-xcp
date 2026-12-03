@@ -7,8 +7,9 @@
 # The assets are the release's <image>-<version>-<tag>.SHA256SUMS and
 # .evidence.tar.gz (see release.yml). The evidence tarball holds the build
 # directory without its .vhd: the build evidence, the content digest and the
-# build's own SHA256SUMS. The .vhd's digest comes from the SHA256SUMS asset,
-# so nothing here needs the multi-GB image.
+# build's own SHA256SUMS, and in newer releases the runner's details
+# (runner.txt), which are copied when present. The .vhd's digest comes from
+# the SHA256SUMS asset, so nothing here needs the multi-GB image.
 
 set -eux -o pipefail
 
@@ -53,5 +54,10 @@ if [[ -d "${work}/build-evidence" ]]; then
   rm -f "${out}/evidence/oscap_arf.xml" "${out}/evidence/oscap_report.html"
 fi
 cp -a "${work}/content-digest" "${out}/digest"
+# The release's runner (scripts/repro/runner-info.sh), where it recorded one.
+rm -f "${out}/runner.txt"
+if [[ -f "${work}/runner.txt" ]]; then
+  cp "${work}/runner.txt" "${out}/runner.txt"
+fi
 
 echo "Snapshot of ${evidence##*/} written to ${out}"
