@@ -45,10 +45,11 @@ jobs:
           # Both sides of the PR, for the diff.
           fetch-depth: 0
 
-      # What goes into an image: the templates, build.sh, the kickstarts, the
-      # lockfiles and repositories, the scripts, this workflow, the build
-      # setup it uses (.github/actions/setup-build), and devbox.json, which
-      # pins the Packer that setup installs. A manual run always builds.
+      # Whether the PR changes anything that goes into an image, by the class
+      # table in release/inputs.toml (scripts/release-inputs.py): any class
+      # but Not an input, or this check's own machinery (the table's
+      # reproducibility_check paths). The classes go to the step summary. A
+      # manual run always builds.
       - name: Does this change an image's inputs?
         id: changes
         env:
@@ -60,16 +61,16 @@ jobs:
             echo "build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          changed="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")"
-          inputs="$(grep -E '^(\.github/workflows/reproducibility\.yml|\.github/actions/setup-build/.*|[^/]+\.pkr\.hcl|build\.sh|devbox\.json|http/.*|rpms/.*|scripts/.*)$' <<<"${changed}" || true)"
-          if [[ -n "${inputs}" ]]; then
-            echo "Image inputs changed:"
-            sed 's/^/  /' <<<"${inputs}"
-            echo "build=true" >> "$GITHUB_OUTPUT"
+          python3 scripts/release-inputs.py classify --merge-base --summary "$GITHUB_STEP_SUMMARY" \
+            "${BASE_SHA}" "${HEAD_SHA}" >"${RUNNER_TEMP}/classes.json"
+          jq -r '.paths[] | "  \(.path): \(.classes | join(", ")) (\(.images | join(", ")))"' "${RUNNER_TEMP}/classes.json"
+          build="$(jq -r '.reproducibility_check' "${RUNNER_TEMP}/classes.json")"
+          if [[ "${build}" == true ]]; then
+            echo "Image inputs changed."
           else
             echo "No image inputs changed; skipping the builds."
-            echo "build=false" >> "$GITHUB_OUTPUT"
           fi
+          echo "build=${build}" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.image }} (${{ matrix.build }})

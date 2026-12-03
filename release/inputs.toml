@@ -1,0 +1,165 @@
+# What goes into each image, by class. scripts/release-inputs.py reads this:
+#
+#   classify <base> [<head>]  maps the changes between two commits to each
+#                             image's classes, and what a change of that
+#                             image's .vhd would then mean (JSON)
+#   check                     fails unless every tracked file matches exactly
+#                             one [[paths]] entry (CI's Validate job runs it)
+#   list                      prints each tracked file's entry and classes
+#
+# The release decision (rule) per image is the strictest of its changed
+# classes' rules: hold, then release, then drift. "drift" means the class
+# can't change the image, so if only such classes changed and the image's
+# .vhd did, the difference came from outside the repo.
+#
+# A path that no entry matches is Build tooling for every image (hold), and
+# `check` fails on it, so a new file must be added here.
+
+# The images, as the {image} placeholder in a glob expands.
+images = ["alma9", "alma10"]
+
+# Paths that don't change an image but are the Reproducibility workflow's own
+# machinery: a change to them still re-runs its builds, to prove the check.
+# (So does a revision-only lock bump, to show the image didn't change.)
+reproducibility_check = [
+  ".github/workflows/reproducibility.yml",
+  "scripts/boot-test.sh",
+  "scripts/repro/**",
+]
+
+[classes.packages]
+title = "Packages"
+rule = "release"
+description = "The packages an image installs: the rpm and comps lines of its lockfile."
+
+[classes.iso]
+title = "Installer ISO"
+rule = "release"
+description = "The boot ISO an image installs from: iso_url and iso_checksum in its template."
+
+[classes.definition]
+title = "Image definition"
+rule = "release"
+description = "What the image is: templates, kickstarts, package repositories, and the scripts that run inside the VM."
+
+[classes.tooling]
+title = "Build tooling"
+rule = "hold"
+description = "The host-side build: tool pins, build.sh and the scripts that finalize the disk. Ideally changes nothing in the image."
+
+[classes.repo-revision]
+title = "Repository revision"
+rule = "drift"
+description = "Only the repository revision lines of a lockfile: the locked packages are the same, so the image must not change."
+
+[classes.not-input]
+title = "Not an input"
+rule = "drift"
+description = "Documentation, other workflows, release scripts and checks: nothing that goes into an image."
+
+# Not a path: the runner image (kernel, KVM, apt's qemu, xfsprogs, lvm2),
+# the clock and upstream mirrors. Listed so every class has a name; no entry
+# below maps to it.
+[classes.ambient]
+title = "Ambient"
+rule = "drift"
+description = "The build host and upstream: never a reviewed change."
+
+# Each entry: globs (* within a path segment, ** across them; {image} expands
+# to each image and scopes the entry to it), default-class, optional images
+# (default all, or the {image} the glob names) and optional lines. An entry
+# isn't owned by a class: with lines, each changed line takes the class of
+# the first regex it matches, and only lines that match none (or a change
+# with no lines, such as a mode change) take default-class. The file then
+# counts as every class its changed lines gave.
+
+## Packages and installer ISO, split from their files line by line
+
+[[paths]]
+globs = ["rpms/{image}.lock"]
+default-class = "packages"
+lines = [
+  { match = '^\s*(#.*)?$', class = "not-input" },
+  { match = '^repo\s', class = "repo-revision" },
+  { match = '^(rpm|comps)\s', class = "packages" },
+]
+
+[[paths]]
+globs = ["{image}.pkr.hcl"]
+default-class = "definition"
+lines = [
+  { match = '^\s*iso_(url|checksum)\s*=', class = "iso" },
+]
+
+## Image definition
+
+[[paths]]
+globs = ["common.pkr.hcl"]
+default-class = "definition"
+# The Packer plugin pin (packer { required_plugins { ... } }) is tooling.
+lines = [
+  { match = '^\s*(version|source)\s*=\s*"', class = "tooling" },
+]
+
+[[paths]]
+globs = ["http/{image}.ks.pkrtpl", "rpms/{image}.repos"]
+default-class = "definition"
+
+[[paths]]
+globs = [
+  "http/storage.ks.pkrtpl",
+  "scripts/seal.sh",
+  "scripts/cis-scan.sh",
+  "scripts/check-*.sh",
+  "scripts/collect-evidence.sh",
+]
+default-class = "definition"
+
+## Build tooling
+
+[[paths]]
+globs = [
+  "devbox.json",
+  "devbox.lock",
+  "build.sh",
+  ".github/actions/setup-build/**",
+  "scripts/finalize*.sh",
+  "scripts/normalize.sh",
+  "scripts/repack-xfs.sh",
+  "scripts/disk.sh",
+  "scripts/lvm-*.py",
+  "scripts/rpmdb-times.py",
+  "scripts/vhd-footer.py",
+  "scripts/image-digest.sh",
+  "scripts/manifest.py",
+  "scripts/serve-rpms.py",
+  "scripts/rpm-lock.py",
+]
+default-class = "tooling"
+
+## Not an input
+
+[[paths]]
+globs = [
+  "README.md",
+  "LICENSE",
+  ".gitignore",
+  ".envrc",
+  "renovate.json",
+  "ruff.toml",
+  ".github/ci-requirements.txt",
+  # The workflows that build pass Packer the accelerator, CPU count and
+  # memory. If one of those ever changed an image, it would show as drift.
+  ".github/workflows/**",
+  # verify-iso.sh checks the ISO's signed checksum against these keys.
+  "verify-iso.sh",
+  "keys/**",
+  "scripts/release-*.sh",
+  "scripts/boot-test.sh",
+  "scripts/repro/**",
+  # release-inputs.py, and the release.json and ledger scripts.
+  "scripts/release-*.py",
+  "scripts/tests/**",
+  "release/**",
+]
+default-class = "not-input"
