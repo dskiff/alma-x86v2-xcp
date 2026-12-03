@@ -4,7 +4,7 @@
     "packer": "1.16.3",
     "qemu": "10.2.2",
     "xfsprogs": {
-      "version": "6.19.0",
+      "version": "7.2.1",
       "platforms": ["x86_64-linux", "aarch64-linux"]
     },
     "lvm2": {
