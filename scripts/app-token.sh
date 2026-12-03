@@ -10,9 +10,9 @@
 #
 # The token is an RS256 JWT signed with the App's key, exchanged for an
 # installation token with only contents: write on this one repository. The
-# key goes in a file only this user can read, removed on exit: newer OpenSSL
-# can't read a key from a pipe. Revoke the token when done: DELETE
-# /installation/token with it.
+# key goes to openssl through a pipe and never touches the disk; it's checked
+# first, so a wrong secret fails with a message that says so. Revoke the
+# token when done: DELETE /installation/token with it.
 #
 # Used for the release App (see "reproducible builds" in README.md), whose
 # token may write tags and the image-digests branch, which rulesets protect
@@ -29,17 +29,16 @@ fi
 api_url=${GITHUB_API_URL:-https://api.github.com}
 
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
-key=$(umask 077 && mktemp)
-trap 'rm -f "${key}"' EXIT
-printf '%s\n' "${APP_PRIVATE_KEY}" | tr -d '\r' >"${key}"
-if ! openssl pkey -in "${key}" -noout 2>/dev/null; then
+# Carriage returns from a pasted PEM are dropped.
+key() { printf '%s\n' "${APP_PRIVATE_KEY}" | tr -d '\r'; }
+if ! openssl pkey -in <(key) -noout 2>/dev/null; then
   echo "::error::The App's private key isn't a PEM private key; paste the whole .pem the App's settings downloaded, BEGIN and END lines included." >&2
   exit 1
 fi
 now=$(date +%s)
 header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
 payload=$(jq -cn --arg iss "${APP_CLIENT_ID}" --argjson now "${now}" '{iat: ($now - 60), exp: ($now + 540), iss: $iss}' | b64url)
-signature=$(printf '%s.%s' "${header}" "${payload}" | openssl dgst -sha256 -sign "${key}" -binary | b64url)
+signature=$(printf '%s.%s' "${header}" "${payload}" | openssl dgst -sha256 -sign <(key) -binary | b64url)
 jwt="${header}.${payload}.${signature}"
 
 api() { curl -fsS -H "Authorization: Bearer ${jwt}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "$@"; }

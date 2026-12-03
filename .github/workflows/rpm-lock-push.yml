@@ -255,8 +255,8 @@ jobs:
 
       # An installation token for the App, minted here (an RS256 JWT signed
       # with the App's key, exchanged for a token scoped to this repository's
-      # contents) rather than with another third-party action. Revoked in the
-      # last step.
+      # contents) rather than with another third-party action. The key never
+      # touches the disk. Revoked in the last step.
       - name: Get the App's token
         id: token
         if: steps.plan.outputs.action == 'push'
@@ -269,20 +269,18 @@ jobs:
             exit 1
           fi
           b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
-          # The key goes in a file only this user can read, removed on exit:
-          # newer OpenSSL can't read a key from a pipe (it opens the source
-          # more than once). Carriage returns from a pasted PEM are dropped.
-          key="$(umask 077 && mktemp)"
-          trap 'rm -f "${key}"' EXIT
-          printf '%s\n' "${PRIVATE_KEY}" | tr -d '\r' >"${key}"
-          if ! openssl pkey -in "${key}" -noout 2>/dev/null; then
+          # The key reaches openssl through a pipe, never the disk, with any
+          # carriage returns from a pasted PEM dropped. Checked first, so a
+          # wrong secret fails with a message that says so.
+          key() { printf '%s\n' "${PRIVATE_KEY}" | tr -d '\r'; }
+          if ! openssl pkey -in <(key) -noout 2>/dev/null; then
             echo "::error::RPM_LOCK_APP_PRIVATE_KEY isn't a PEM private key; paste the whole .pem the App's settings downloaded, BEGIN and END lines included."
             exit 1
           fi
           now="$(date +%s)"
           header="$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)"
           payload="$(jq -cn --arg iss "${CLIENT_ID}" --argjson now "${now}" '{iat: ($now - 60), exp: ($now + 540), iss: $iss}' | b64url)"
-          signature="$(printf '%s.%s' "${header}" "${payload}" | openssl dgst -sha256 -sign "${key}" -binary | b64url)"
+          signature="$(printf '%s.%s' "${header}" "${payload}" | openssl dgst -sha256 -sign <(key) -binary | b64url)"
           jwt="${header}.${payload}.${signature}"
           api() { curl -fsS -H "Authorization: Bearer ${jwt}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "$@"; }
           slug="$(api "${GITHUB_API_URL}/app" | jq -r .slug)"
