@@ -27,7 +27,9 @@ upstream may have moved since the baseline was built, so a hold says what
 differs and what the PR changes, not that the PR caused it.
 
 It exits 1 when a Build tooling change (rule hold) changes an image and the PR
-isn't labelled image-change-expected (--labelled), unless --no-enforce. Every
+isn't labelled image-change-expected (--labelled), unless --no-enforce.
+That includes an unattributed change (main's build is behind the base, and
+the commits in between changed inputs too): the label is still needed. Every
 other outcome only informs, including drift (the image differs, but nothing
 that can change it did: the runner or upstream moved, not this PR; main's
 release check deals with that) and a missing baseline (an empty ledger).
@@ -186,14 +188,25 @@ def judge(
     # The image changed. Is it this PR's doing?
     if between is not None and between["rule"] != "drift":
         out["outcome"] = "unattributed"
-        out["warn"] = unlabelled_tooling
         out["message"] = (
             f"{image} differs from main's build ({depth}), but that build is {behind} commits behind "
             "the base this PR was built on, "
             f"and those commits changed {titles(table, between['classes'])}, so this can't tell what this PR alone does"
         )
         if unlabelled_tooling:
-            out["message"] += f"; Build tooling changed here: if that changes {image}, label the PR {LABEL}"
+            # Held all the same: the image differs and this PR changes Build
+            # tooling, and nothing shows the tooling change isn't part of it.
+            # Otherwise any PR opened while main's newest build is missing
+            # from the ledger (main's commits since then changed an input)
+            # would skip the hold.
+            out["fail"] = enforce
+            out["warn"] = not enforce
+            out["message"] += f". This PR changes {phrase(table, pr['classes'], 'hold')}, so it's held"
+            if enforce:
+                out["message"] += (
+                    f": if that's expected to change {image}, label the PR {LABEL} and re-run the failed jobs. "
+                    "Re-running them once main's build of the base is in the ledger also tells what this PR alone does"
+                )
         return out
 
     if rule == "drift":
