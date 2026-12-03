@@ -1,13 +1,19 @@
 name: Set up an image build
 description: >-
   Packer (the version devbox.json pins), QEMU and the image tools from
-  Ubuntu, KVM for the runner user, and Packer's plugins. What every workflow
-  that builds an image needs before it runs build.sh.
+  Ubuntu, KVM for the runner user, Packer's plugins, and the locked RPMs,
+  from the Actions cache where it has them. What every workflow that builds
+  an image needs before it runs build.sh.
 
 inputs:
   working-directory:
-    description: The checkout to build from, the one whose devbox.json and templates are used.
+    description: The checkout to build from, the one whose devbox.json, templates and lockfiles are used.
     default: .
+  image:
+    description: >-
+      The image the job builds (alma9, alma10), whose locked RPMs are cached.
+      Empty for every image with a lockfile in rpms/.
+    default: ""
 
 runs:
   using: composite
@@ -40,6 +46,75 @@ runs:
       run: |
         sudo apt-get update
         sudo apt-get install -y qemu-system-x86 qemu-utils zstd lvm2 xfsprogs createrepo-c mtools dosfstools
+
+    # The locked RPMs (rpms/<image>.lock), kept in the Actions cache so a
+    # release tag still rebuilds after upstream deletes its packages: EPEL
+    # keeps only the latest build of each, and AlmaLinux moves old ones to
+    # vault at point releases. Each entry holds one lockfile's packages,
+    # keyed by their SHA-256s; scripts/rpm-lock.py fetch, in build.sh, then
+    # finds them in $RPM_CACHE and downloads nothing.
+    #
+    # Entries saved by runs on main (the release builds) are readable from
+    # every branch and PR; a PR's own entries only from that PR. GitHub evicts an entry unused for 7 days, or the least
+    # recently used once the repository's entries pass 10 GB (about 270 MB
+    # per image and lockfile), so only a tag built within the last week is
+    # sure to be cached.
+    - name: RPM cache key
+      id: rpm-key
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        if [[ -n "${IMAGE}" ]]; then
+          images=("${IMAGE}")
+        else
+          mapfile -t images < <(find rpms -maxdepth 1 -name '*.lock' -printf '%f\n' 2>/dev/null | sed 's/\.lock$//' | sort)
+          if [[ ${#images[@]} -eq 0 ]]; then
+            echo "No lockfiles in rpms/: not caching RPMs."
+            echo "enabled=false" >>"${GITHUB_OUTPUT}"
+            exit 0
+          fi
+        fi
+        "${GITHUB_ACTION_PATH}/rpm-cache.sh" key "${HOME}/.cache/alma-x86v2-xcp/rpms" "${images[@]}"
+        echo "images=${images[*]}" >>"${GITHUB_OUTPUT}"
+
+    # A tag, as above.
+    - name: Restore the RPM cache
+      if: steps.rpm-key.outputs.enabled == 'true'
+      id: rpm-restore
+      uses: actions/cache/restore@v6.1.0 # zizmor: ignore[unpinned-uses]
+      with:
+        path: ${{ steps.rpm-key.outputs.path }}
+        key: ${{ steps.rpm-key.outputs.key }}
+        restore-keys: ${{ steps.rpm-key.outputs.restore-prefix }}
+
+    # Also checks every restored file against its SHA-256, and keeps only
+    # the locked ones, so a saved entry holds one lockfile's packages.
+    - name: Fetch the locked RPMs
+      if: steps.rpm-key.outputs.enabled == 'true'
+      id: rpm-fill
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        IMAGES: ${{ steps.rpm-key.outputs.images }}
+        RPM_CACHE_DIR: ${{ steps.rpm-key.outputs.path }}
+      run: |
+        read -ra images <<<"${IMAGES}"
+        "${GITHUB_ACTION_PATH}/rpm-cache.sh" fill "${RPM_CACHE_DIR}" "${images[@]}"
+
+    # Only a complete entry, and only when the key wasn't there already
+    # (entries can't be overwritten). Saved now rather than after the job,
+    # so a failed build still leaves the packages cached.
+    - name: Save the RPM cache
+      if: >-
+        steps.rpm-key.outputs.enabled == 'true'
+        && steps.rpm-restore.outputs.cache-hit != 'true'
+        && steps.rpm-fill.outputs.complete == 'true'
+      uses: actions/cache/save@v6.1.0 # zizmor: ignore[unpinned-uses]
+      with:
+        path: ${{ steps.rpm-key.outputs.path }}
+        key: ${{ steps.rpm-key.outputs.key }}
 
     # The runners support KVM, but /dev/kvm is root-only by default.
     - name: Enable KVM

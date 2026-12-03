@@ -105,6 +105,8 @@ jobs:
 
       - name: Set up the build
         uses: $/.github/actions/setup-build
+        with:
+          image: ${{ matrix.image }}
 
       # scripts/finalize.sh writes the content digest.
       - name: Build

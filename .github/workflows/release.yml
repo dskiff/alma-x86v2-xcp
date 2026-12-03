@@ -150,6 +150,8 @@ jobs:
 
       - name: Set up the build
         uses: $/.github/actions/setup-build
+        with:
+          image: ${{ matrix.image }}
 
       # KVM instead of the templates' default TCG, which dev machines need.
       # The guest still sees an Ivy Bridge CPU. The VM gets every vCPU the

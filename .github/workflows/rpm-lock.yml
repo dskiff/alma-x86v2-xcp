@@ -63,6 +63,8 @@ jobs:
 
       - name: Set up the build
         uses: $/.github/actions/setup-build
+        with:
+          image: ${{ matrix.image }}
 
       - name: Unlocked build
         env:
