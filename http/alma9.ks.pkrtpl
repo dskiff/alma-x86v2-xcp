@@ -50,9 +50,10 @@ dracut-config-generic
 
 python3
 python3-pexpect
-wget
 
 # OSCAP and CIS compliance packages
+# The scanner and its content are only for the build:
+# scripts/remove-scan-tools.sh removes them after the scan.
 openscap-scanner
 scap-security-guide
 aide
@@ -66,6 +67,31 @@ systemd-journal-remote
 
 # No kdump: it builds an initramfs of its own at every boot.
 -kexec-tools
+
+# Anaconda adds these on its own. qemu-guest-agent is the platform-kvm
+# group's, which it adds when the build VM runs under KVM (but not under
+# TCG); XCP-ng's agent is xe-guest-utilities. langpacks-en is for `lang`,
+# and brings only fonts. glibc-langpack-en is the en_US locale itself:
+# listed, it doesn't depend on langpacks-en to pull it in.
+-qemu-guest-agent
+-langpacks-en
+glibc-langpack-en
+
+# @core packages that a Xen VM has no use for. Logs go to journald, the
+# CIS profile's choice (with rsyslog running too, it fails
+# ensure_journald_and_rsyslog_not_active_together). --excludedocs leaves
+# man-db no man pages to index. The rest are bare-metal hardware tools:
+# the disks are Xen's, not SCSI, and net.ifnames=0 makes prefixdevname
+# a no-op.
+-rsyslog
+-man-db
+-lshw
+-kernel-tools
+-lsscsi
+-sg3_utils*
+-prefixdevname
+# Network teaming, which AlmaLinux 9 deprecates in favour of bonding.
+-NetworkManager-team
 
 # unnecessary firmware
 -alsa-*

@@ -7,12 +7,12 @@
 #
 # seal.sh cleans the image from inside the VM, but the VM goes on writing
 # while it shuts down: systemd saves a fresh random seed, chronyd its drift,
-# rsyslog its journal cursor, NetworkManager its lease and timestamps, and
-# the logs get the shutdown's own lines. Each of these differs between two
-# builds, and the random seed would be shared by every clone. This removes
-# them, sets the RPM database's install times to <epoch>, then sets every
-# timestamp later than <epoch> (the newest package's build time) to <epoch>,
-# so that files the install generated carry the same times in every build.
+# NetworkManager its lease and timestamps, and the logs get the shutdown's
+# own lines. Each of these differs between two builds, and the random seed
+# would be shared by every clone. This removes them, sets the RPM database's
+# install times to <epoch>, then sets every timestamp later than <epoch> (the
+# newest package's build time) to <epoch>, so that files the install
+# generated carry the same times in every build.
 # Files from packages keep their own times, which are all earlier.
 #
 # Freed blocks needn't be trimmed here: scripts/repack-xfs.sh, which runs
@@ -71,7 +71,6 @@ normalize_fs() {
     var)
       rm -f "${mnt}/lib/systemd/random-seed" \
         "${mnt}/lib/chrony/drift" \
-        "${mnt}/lib/rsyslog/imjournal.state" \
         "${mnt}/lib/NetworkManager/timestamps" \
         "${mnt}"/lib/NetworkManager/*.lease
       ;;

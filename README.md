@@ -85,9 +85,16 @@ packages its remediations would install are in the kickstarts already, so they
 come from the lockfile too. The profile leaves out one rule,
 `service_systemd-journal-upload_enabled`: journal upload needs a log server,
 which each VM's own configuration has to name (`scripts/cis-scan.sh`). `oscap_results.txt` lists each rule's result, and a
-rule that ends in `error` fails the build. Security updates install
+rule that ends in `error` fails the build. The scanner and the SCAP content
+are removed once the scan is done (`scripts/remove-scan-tools.sh`), so the
+image doesn't ship them: to scan a VM again, install `openscap-scanner` and
+`scap-security-guide` on it. Security updates install
 automatically through `dnf-automatic`, without rebooting. The image ships
 without an AIDE database: run `aide --init` on each VM once it is configured.
+
+Logs go to the systemd journal only, kept on disk in `/var/log/journal`: the
+CIS profile configures journald, and the image has no rsyslog, so there's no
+`/var/log/messages`. Read them with `journalctl`.
 
 ## package sources
 
@@ -96,7 +103,10 @@ each RPM's path and SHA-256, from the repositories in `rpms/<image>.repos`.
 `build.sh` downloads them (cached in `~/.cache/alma-x86v2-xcp/rpms`), checks
 each digest, and serves the installer a repository of only those packages, so
 a build installs the same packages whatever the upstream repositories hold by
-then.
+then. The lockfile lists every package the build installs, the CIS scan's
+tools included, which the build removes again before sealing the image. The
+build evidence lists the image's packages in `packages.txt`, and the ones the
+build removed in `build-only-packages.txt`.
 
 Renovate opens a PR when a repository's metadata changes. On that PR, the RPM
 lock workflow (`.github/workflows/rpm-lock.yml`) builds each image from the
@@ -107,8 +117,8 @@ the PR. Merging that PR is what moves the images to newer packages. The
 workflow also runs on a PR that changes what a build installs (the templates,
 the kickstarts or the CIS scan), so a new package lands in the lockfile with
 the change that needs it. Every locked build checks that it installed exactly
-its lockfile's packages, whatever installed them (`scripts/rpm-lock.py check`,
-run by `scripts/finalize.sh`).
+its lockfile's packages, whatever installed them (`scripts/rpm-lock.py check`
+on both lists, run by `scripts/finalize.sh`).
 
 The lockfile commit is made by a second workflow,
 `.github/workflows/rpm-lock-push.yml`, as a GitHub App rather than with the

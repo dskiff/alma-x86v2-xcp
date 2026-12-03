@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """Lock and fetch the exact RPMs an image is built from.
 
-  rpm-lock.py lock <image> <packages.txt>
-      Resolve every package an unlocked build installed (the build evidence's
-      packages.txt, `rpm -qa`) against rpms/<image>.repos, and write
-      rpms/<image>.lock: each repository's metadata revision and comps file
-      and each RPM's path and SHA-256.
+  rpm-lock.py lock <image> <packages.txt>...
+      Resolve every package an unlocked build installed against
+      rpms/<image>.repos, and write rpms/<image>.lock: each repository's
+      metadata revision and comps file and each RPM's path and SHA-256. The
+      build evidence lists those packages (`rpm -qa`) in two files:
+      packages.txt, the image's, and build-only-packages.txt, those the build
+      installed for itself and removed again (scripts/remove-scan-tools.sh).
+      Give both: the lockfile holds every package the build installs.
 
-  rpm-lock.py check <image> <packages.txt>
+  rpm-lock.py check <image> <packages.txt>...
       Check that a locked build installed exactly the packages
-      rpms/<image>.lock lists: none missing, none other, whatever installed
-      them (Anaconda, or a CIS remediation's dnf). scripts/finalize.sh runs
-      it on every locked build.
+      rpms/<image>.lock lists, in the same files as lock: none missing, none
+      other, whatever installed them (Anaconda, or a CIS remediation's dnf).
+      scripts/finalize.sh runs it on every locked build.
 
   rpm-lock.py fetch <image> <dir>
       Download what rpms/<image>.lock lists, check each file's SHA-256, and
@@ -134,15 +137,24 @@ def primary(url, data):
     return packages
 
 
-def installed(packages_txt):
-    """The packages in an `rpm -qa` listing, as 'name-version-release.arch'."""
-    with open(packages_txt) as f:
-        # gpg-pubkey "packages" are the keys rpm imported, not packages.
-        return sorted({line.strip() for line in f if line.strip() and not line.startswith("gpg-pubkey-")})
+def installed(paths):
+    """The packages in `rpm -qa` listings, as 'name-version-release.arch'.
+
+    The listings are of different packages (the image's, and those the build
+    removed), so a package in more than one is an error."""
+    seen = {}
+    for path in paths:
+        with open(path) as f:
+            # gpg-pubkey "packages" are the keys rpm imported, not packages.
+            for p in {line.strip() for line in f if line.strip() and not line.startswith("gpg-pubkey-")}:
+                if p in seen:
+                    raise RuntimeError(f"{p} is in both {seen[p]} and {path}")
+                seen[p] = path
+    return sorted(seen)
 
 
-def lock(image, packages_txt):
-    wanted = installed(packages_txt)
+def lock(image, paths):
+    wanted = installed(paths)
     repos = read_repos(image)
     lines = [
         f"# The exact packages {image} is built from. Written by scripts/rpm-lock.py",
@@ -208,20 +220,20 @@ def read_lock(image):
     return repos, comps, rpms
 
 
-def check_installed(image, packages_txt):
+def check_installed(image, paths):
     _, _, rpms = read_lock(image)
     # Repositories name each file after its package's name-version-release.arch,
     # which lock() relies on too.
     locked = {os.path.basename(href).removesuffix(".rpm") for _, href, _ in rpms}
-    have = set(installed(packages_txt))
+    have = set(installed(paths))
     missing, extra = sorted(locked - have), sorted(have - locked)
     for p in missing:
         print(f"rpm-lock: locked but not installed: {p}", file=sys.stderr)
     for p in extra:
         print(f"rpm-lock: installed but not locked: {p}", file=sys.stderr)
     if missing or extra:
-        die(f"{packages_txt} doesn't match rpms/{image}.lock")
-    print(f"{packages_txt}: the {len(have)} installed packages are exactly rpms/{image}.lock's")
+        die(f"{' + '.join(paths)} doesn't match rpms/{image}.lock")
+    print(f"{' + '.join(paths)}: the {len(have)} installed packages are exactly rpms/{image}.lock's")
 
 
 def cached(cache, url, digest):
@@ -298,10 +310,10 @@ def fetch(image, out):
 
 
 def main():
-    if len(sys.argv) == 4 and sys.argv[1] == "lock":
-        lock(sys.argv[2], sys.argv[3])
-    elif len(sys.argv) == 4 and sys.argv[1] == "check":
-        check_installed(sys.argv[2], sys.argv[3])
+    if len(sys.argv) >= 4 and sys.argv[1] == "lock":
+        lock(sys.argv[2], sys.argv[3:])
+    elif len(sys.argv) >= 4 and sys.argv[1] == "check":
+        check_installed(sys.argv[2], sys.argv[3:])
     elif len(sys.argv) == 4 and sys.argv[1] == "fetch":
         fetch(sys.argv[2], sys.argv[3])
     else:

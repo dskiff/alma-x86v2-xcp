@@ -171,11 +171,18 @@ jobs:
           trap 'pkill -P "${watcher}" || true; kill "${watcher}" 2>/dev/null || true' EXIT
           PKR_VAR_cpus="$(nproc)" ./build.sh "${IMAGE}"
 
+      # Every package the build installed: the image's (packages.txt), and
+      # those it installed for itself and removed again
+      # (build-only-packages.txt, scripts/remove-scan-tools.sh).
       - name: Write the lockfile
         run: |
           dirs=(output/alma_"${IMAGE#alma}"_*/)
-          cp "${dirs[0]}build-evidence/packages.txt" "${RUNNER_TEMP}/unlocked-packages.txt"
-          python3 scripts/rpm-lock.py lock "${IMAGE}" "${RUNNER_TEMP}/unlocked-packages.txt"
+          lists=()
+          for list in packages.txt build-only-packages.txt; do
+            cp "${dirs[0]}build-evidence/${list}" "${RUNNER_TEMP}/unlocked-${list}"
+            lists+=("${RUNNER_TEMP}/unlocked-${list}")
+          done
+          python3 scripts/rpm-lock.py lock "${IMAGE}" "${lists[@]}"
           rm -rf output/alma_"${IMAGE#alma}"_*/
           git diff --stat
 
@@ -192,10 +199,12 @@ jobs:
       - name: Check the locked build installed the same packages
         run: |
           dirs=(output/alma_"${IMAGE#alma}"_*/)
-          if ! diff -u "${RUNNER_TEMP}/unlocked-packages.txt" "${dirs[0]}build-evidence/packages.txt"; then
-            echo "::error::The locked ${IMAGE} build installed different packages from the unlocked one"
-            exit 1
-          fi
+          for list in packages.txt build-only-packages.txt; do
+            if ! diff -u "${RUNNER_TEMP}/unlocked-${list}" "${dirs[0]}build-evidence/${list}"; then
+              echo "::error::The locked ${IMAGE} build's ${list} differs from the unlocked one's"
+              exit 1
+            fi
+          done
 
       - name: Upload the lockfile
         uses: actions/upload-artifact@v7.0.2
