@@ -244,27 +244,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           args=()
           if [[ "${EVENT}" == pull_request ]]; then
-            labels="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/labels" --jq '.[].name')"
+            labels="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/labels?per_page=100" --jq '.[].name')"
             if grep -qx image-change-expected <<<"${labels}"; then
               echo "The PR is labelled image-change-expected."
               args+=(--labelled)
             fi
-            base="${BASE_SHA}"
-            head="${HEAD_SHA}"
+            # The builds checked out the test merge (refs/pull/N/merge):
+            # compare against the main it was built on, its first parent, so
+            # main's commits since the PR branched aren't put down to it.
+            base="$(git rev-parse "${GITHUB_SHA}^1")"
+            head="${GITHUB_SHA}"
           else
             # A manual run: against main, with nobody to label.
             args+=(--no-enforce)
             base=origin/main
             head="${GITHUB_SHA}"
           fi
+          # Exit 1 is a hold; anything else is an error in the preview.
+          status=0
           python3 scripts/repro/preview.py "${args[@]}" \
             --snapshots "${RUNNER_TEMP}/snapshots" --ledger "${RUNNER_TEMP}/ledger.jsonl" \
-            --summary "$GITHUB_STEP_SUMMARY" "${base}" "${head}"
+            --summary "$GITHUB_STEP_SUMMARY" "${base}" "${head}" || status=$?
+          if (( status == 1 )); then
+            echo "::error::A Build tooling change and a changed image; the summary says which. If that's expected, label the PR image-change-expected and re-run the failed jobs"
+          elif (( status != 0 )); then
+            echo "::error::The preview failed; its log says why. The image-change-expected label won't help"
+          fi
+          exit "${status}"
 
   # The one check to require. It passes when both images' builds matched and
   # the preview passed, or when the PR changes nothing that goes into an
@@ -300,7 +309,7 @@ jobs:
             exit 0
           fi
           if [[ "${PREVIEW}" == failure ]]; then
-            echo "::error::A Build tooling change changes an image; the Preview job says which. If that's expected, label the PR image-change-expected and re-run the failed jobs"
+            echo "::error::Preview failed; its summary and log say why"
           fi
           echo "::error::The reproducibility check didn't pass (build: ${BUILD}, compare: ${COMPARE}, preview: ${PREVIEW})"
           exit 1

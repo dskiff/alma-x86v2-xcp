@@ -133,7 +133,10 @@ What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
   inputs, and whether it will release (`scripts/repro/preview.py`). A build
   tooling change that changes an image fails the check unless the PR is
   labelled `image-change-expected`; after adding the label, re-run the failed
-  jobs.
+  jobs. Until every push to main is in the ledger, main's build there is the
+  latest release's; when an input of that image changed on main since, the
+  preview can't tell what the PR alone did and only warns, so a green check
+  doesn't mean a tooling change was verified.
 - The Rebuild release workflow rebuilds the latest release from its tag every
   week, and fails if either image differs from what the release published.
   That catches what a side-by-side build can't: anything that depends on the

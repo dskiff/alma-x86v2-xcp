@@ -4,6 +4,11 @@
 Usage: preview.py --snapshots DIR --ledger FILE [--labelled] [--no-enforce]
                   [--summary FILE] [--repo DIR] <base> <head>
 
+<head> is the commit that was built. For a pull request that is the test
+merge (refs/pull/N/merge), and <base> its first parent: the main the build
+used, so the classes are exactly what merging adds. (The base used is the
+merge base of the two, which for a merge commit's parent is the parent.)
+
 The Reproducibility workflow runs this after its builds. For each image it
 compares the PR head's build (the snapshot repro-<image>-a in DIR, written by
 scripts/repro/snapshot.sh) with main's newest build of that image in the
@@ -14,16 +19,19 @@ will release. A Markdown table goes to --summary, and the same as JSON to
 stdout.
 
 The baseline for an image is the ledger's build of the commit closest to the
-PR's merge base among those the merge base contains (the newest entry, when
-one commit has several). When that commit isn't the merge base itself, the
-commits in between may have changed the image too: then a difference is put
-down to this PR only when none of those commits can change the image.
+base among those the base contains (the newest entry, when one commit has
+several). When that commit isn't the base itself, the commits in between may
+have changed the image too: then a difference is put down to this PR only
+when none of those commits can change the image. Even then, the runner or
+upstream may have moved since the baseline was built, so a hold says what
+differs and what the PR changes, not that the PR caused it.
 
 It exits 1 when a Build tooling change (rule hold) changes an image and the PR
 isn't labelled image-change-expected (--labelled), unless --no-enforce. Every
 other outcome only informs, including drift (the image differs, but nothing
 that can change it did: the runner or upstream moved, not this PR; main's
 release check deals with that) and a missing baseline (an empty ledger).
+It exits 2 on any error, so a hold is told apart from a broken preview.
 """
 
 from __future__ import annotations
@@ -74,8 +82,8 @@ def read_ledger(path: Path) -> list[dict]:
     return release_ledger.parse_ledger(path.read_text(encoding="utf-8"), str(path))
 
 
-def baseline(repo: Path, entries: list[dict], image: str, merge_base: str) -> tuple[dict, int] | None:
-    """The ledger entry to compare with, and how many commits it is behind the merge base."""
+def baseline(repo: Path, entries: list[dict], image: str, base_commit: str) -> tuple[dict, int] | None:
+    """The ledger entry to compare with, and how many commits it is behind the base."""
     best: tuple[int, dict] | None = None
     distance: dict[str, int | None] = {}
     for e in entries:
@@ -85,10 +93,10 @@ def baseline(repo: Path, entries: list[dict], image: str, merge_base: str) -> tu
         if commit not in distance:
             # A commit this checkout doesn't have, or one off main's history
             # (git merge-base --is-ancestor fails for both), isn't a baseline.
-            if git(repo, "merge-base", "--is-ancestor", commit, merge_base, check=False).returncode != 0:
+            if git(repo, "merge-base", "--is-ancestor", commit, base_commit, check=False).returncode != 0:
                 distance[commit] = None
             else:
-                distance[commit] = int(git(repo, "rev-list", "--count", f"{commit}..{merge_base}").stdout)
+                distance[commit] = int(git(repo, "rev-list", "--count", f"{commit}..{base_commit}").stdout)
         d = distance[commit]
         if d is None:
             continue
@@ -110,6 +118,7 @@ def judge(
     pr: dict,
     between: dict | None,
     labelled: bool,
+    enforce: bool = True,
 ) -> dict:
     """One image's verdict: outcome, message, whether it fails the check."""
     rule = pr["rule"]
@@ -168,7 +177,8 @@ def judge(
         out["outcome"] = "unattributed"
         out["warn"] = unlabelled_tooling
         out["message"] = (
-            f"{image} differs from main's build ({depth}), but that build is {behind} commits behind this PR's base, "
+            f"{image} differs from main's build ({depth}), but that build is {behind} commits behind "
+            "the base this PR was built on, "
             f"and those commits changed {titles(table, between['classes'])}, so this can't tell what this PR alone does"
         )
         if unlabelled_tooling:
@@ -189,11 +199,14 @@ def judge(
         return out
     if rule == "hold" and not labelled:
         out["outcome"] = "held"
-        out["fail"] = True
+        out["fail"] = enforce
+        out["warn"] = not enforce
         out["message"] = (
-            f"this PR changes {image} ({depth}) through {classes}, and Build tooling should leave the image as it is. "
-            f"If the change is expected, label the PR {LABEL} and re-run the failed jobs"
+            f"{image} differs from main's build ({depth}), and this PR changes {classes}, "
+            "which should leave the image as it is"
         )
+        if enforce:
+            out["message"] += f". If the change is expected, label the PR {LABEL} and re-run the failed jobs"
         return out
     out["outcome"] = "release"
     out["message"] = f"this PR changes {image} ({depth}); class {classes}; will release when merged"
@@ -202,9 +215,9 @@ def judge(
     return out
 
 
-def summary(results: list[dict], merge_base: str) -> str:
+def summary(results: list[dict], base_commit: str) -> str:
     lines = [
-        f"### What this PR does to each image (against main's ledger, merge base `{merge_base[:12]}`)",
+        f"### What this PR does to each image (against main's ledger, base `{base_commit[:12]}`)",
         "",
         "| Image | Compared with | `.vhd` | Content | This PR's classes | Outcome |",
         "| --- | --- | --- | --- | --- | --- |",
@@ -224,7 +237,10 @@ def summary(results: list[dict], merge_base: str) -> str:
     lines.append("")
     for r in results:
         mark = "❌" if r["fail"] else ("⚠️" if r["warn"] else "•")
-        lines.append(f"- {mark} {r['message'][0].upper()}{r['message'][1:]}.")
+        message = r["message"]
+        if not message.startswith(r["image"]):
+            message = message[0].upper() + message[1:]
+        lines.append(f"- {mark} {message}.")
     return "\n".join(lines) + "\n"
 
 
@@ -243,8 +259,8 @@ def main() -> int:
     repo = Path(git(args.repo, "rev-parse", "--show-toplevel").stdout.strip())
     table = release_inputs.Table.load(repo / "release" / "inputs.toml")
     head = rev(repo, args.head)
-    merge_base = git(repo, "merge-base", rev(repo, args.base), head).stdout.strip()
-    pr = release_inputs.classify(table, repo, merge_base, head)["images"]
+    base_commit = git(repo, "merge-base", rev(repo, args.base), head).stdout.strip()
+    pr = release_inputs.classify(table, repo, base_commit, head)["images"]
     entries = read_ledger(args.ledger)
 
     results = []
@@ -253,28 +269,41 @@ def main() -> int:
         snapshot = args.snapshots / f"repro-{image}-a"
         if not snapshot.is_dir():
             sys.exit(f"ERROR: no snapshot {snapshot}")
-        base = baseline(repo, entries, image, merge_base)
+        base = baseline(repo, entries, image, base_commit)
         between = None
         if base is not None and base[1] > 0:
             commit = base[0]["commit"]
             if commit not in spans:
-                spans[commit] = release_inputs.classify(table, repo, commit, merge_base)["images"]
+                spans[commit] = release_inputs.classify(table, repo, commit, base_commit)["images"]
             between = spans[commit][image]
-        results.append(judge(table, image, read_build(snapshot), base, pr[image], between, args.labelled))
+        results.append(
+            judge(table, image, read_build(snapshot), base, pr[image], between, args.labelled, not args.no_enforce)
+        )
 
     for r in results:
-        level = "error" if r["fail"] and not args.no_enforce else ("warning" if r["warn"] or r["fail"] else "notice")
+        level = "error" if r["fail"] else ("warning" if r["warn"] else "notice")
         print(f"::{level}::{r['image']}: {r['message']}", file=sys.stderr)
     if args.summary:
         with args.summary.open("a", encoding="utf-8") as f:
-            f.write(summary(results, merge_base))
-    json.dump({"merge_base": merge_base, "head": head, "images": results}, sys.stdout, indent=2)
+            f.write(summary(results, base_commit))
+    json.dump({"base": base_commit, "head": head, "images": results}, sys.stdout, indent=2)
     print()
-    return 1 if any(r["fail"] for r in results) and not args.no_enforce else 0
+    return 1 if any(r["fail"] for r in results) else 0
+
+
+def run() -> int:
+    """main(), with every error as exit 2: exit 1 is a hold."""
+    try:
+        return main()
+    except subprocess.CalledProcessError as e:
+        print(f"ERROR: {' '.join(e.cmd)} failed: {e.stderr.strip()}", file=sys.stderr)
+    except SystemExit as e:
+        if e.code in (0, None):
+            return 0
+        if isinstance(e.code, str):
+            print(e.code, file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except subprocess.CalledProcessError as e:
-        sys.exit(f"ERROR: {' '.join(e.cmd)} failed: {e.stderr.strip()}")
+    sys.exit(run())

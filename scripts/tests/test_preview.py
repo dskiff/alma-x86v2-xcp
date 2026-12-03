@@ -5,7 +5,6 @@ Run: python3 -m unittest discover -s scripts/tests
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
 import sys
@@ -18,11 +17,6 @@ from test_release_inputs import Repo  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "repro" / "preview.py"
-
-spec = importlib.util.spec_from_file_location("preview", SCRIPT)
-preview = importlib.util.module_from_spec(spec)
-sys.modules["preview"] = preview
-spec.loader.exec_module(preview)
 
 A, B, C, D = ("a" * 64, "b" * 64, "c" * 64, "d" * 64)
 
@@ -78,7 +72,7 @@ class PreviewTest(unittest.TestCase):
         self.repo.git("checkout", "-q", "main")
         return head
 
-    def run_preview(self, head: str, *extra: str) -> tuple[int, dict]:
+    def run_preview(self, head: str, *extra: str, base: str = "main") -> tuple[int, dict]:
         result = subprocess.run(
             [
                 sys.executable,
@@ -92,7 +86,7 @@ class PreviewTest(unittest.TestCase):
                 "--summary",
                 str(self.summary),
                 *extra,
-                "main",
+                base,
                 head,
             ],
             capture_output=True,
@@ -149,6 +143,52 @@ class PreviewTest(unittest.TestCase):
         code, r = self.run_preview(head, "--no-enforce")
         self.assertEqual(code, 0)
         self.assertEqual(r["alma10"]["outcome"], "held")
+        self.assertFalse(r["alma10"]["fail"])
+        self.assertTrue(r["alma10"]["warn"])
+        self.assertNotIn("label", r["alma10"]["message"])
+        self.assertNotIn("❌", self.summary.read_text())
+
+    def test_pr_behind_main_is_judged_on_the_test_merge(self):
+        # The PR branches from M0 and only touches build.sh; main has since
+        # bumped alma9's lockfile (M1), and both are in the ledger. The build
+        # is of the test merge, which has M1's alma9.
+        self.record_main()
+        head = self.branch({"build.sh": "#!/bin/bash\n# comment\n"})
+        text = (self.repo.root / "rpms/alma9.lock").read_text().replace("bbbb", "ffff")
+        m1 = self.repo.commit({"rpms/alma9.lock": text})
+        self.record(m1, "alma9", "1" * 64, "2" * 64, at="2026-12-02T00:00:00Z")
+        self.record(m1, "alma10", C, D, at="2026-12-02T00:00:00Z")
+        self.repo.git("checkout", "-q", "--detach", m1)
+        self.repo.git("merge", "-q", "--no-ff", "-m", "merge", head)
+        merge = self.repo.git("rev-parse", "HEAD")
+        self.repo.git("checkout", "-q", "main")
+        self.build("alma9", "1" * 64, "2" * 64)
+        code, r = self.run_preview(merge, base=f"{merge}^1")
+        self.assertEqual(code, 0)
+        self.assertEqual(r["alma9"]["outcome"], "unchanged")
+        self.assertEqual(r["alma9"]["baseline"]["commit"], m1)
+        self.assertEqual(r["alma10"]["outcome"], "unchanged")
+
+    def test_errors_exit_2(self):
+        head = self.branch({"README.md": "new\n"})
+        self.ledger.write_text("not json\n")
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--repo",
+                str(self.repo.root),
+                "--snapshots",
+                str(self.snapshots),
+                "--ledger",
+                str(self.ledger),
+                "main",
+                head,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
 
     def test_tooling_change_unchanged_image_passes(self):
         self.record_main()
