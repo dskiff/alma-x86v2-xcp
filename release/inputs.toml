@@ -155,7 +155,8 @@ globs = [
   "scripts/release-*.sh",
   "scripts/boot-test.sh",
   "scripts/repro/**",
-  "scripts/release-inputs.py",
+  # release-inputs.py, and the release.json and ledger scripts.
+  "scripts/release-*.py",
   "scripts/tests/**",
   "release/**",
 ]
