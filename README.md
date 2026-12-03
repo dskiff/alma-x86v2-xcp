@@ -103,7 +103,12 @@ run by `scripts/finalize.sh`).
 Upstream keeps old packages only for a while: AlmaLinux moves them to
 vault.almalinux.org at each point release, and EPEL drops a package's old
 version soon after an update. A lockfile that old no longer builds until
-Renovate's next PR updates it.
+Renovate's next PR updates it, except in CI: the build setup
+(`.github/actions/setup-build`) keeps each lockfile's packages in the GitHub
+Actions cache, keyed by their digests, so a release tag still rebuilds there
+while its entry lasts. GitHub evicts an entry after 7 days unused, or the least
+recently used once the repository's cache passes 10 GB (about 270 MB per image
+and lockfile), so a tag that hasn't been built for a week may not be cached.
 
 | Image | Packages from |
 |---|---|
@@ -158,7 +163,7 @@ Limits:
   release (the templates would need the new URL), and EPEL deletes old
   versions soon after an update, so an old release may no longer build. The
   package cache (`~/.cache/alma-x86v2-xcp/rpms`) keeps what a host has
-  downloaded.
+  downloaded, and CI's cache what recent builds have (see package sources).
 - `v0.20261124.0` and earlier predate byte-identical builds.
 
 ## AI disclosure
