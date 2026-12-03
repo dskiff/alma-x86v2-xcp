@@ -110,6 +110,25 @@ the change that needs it. Every locked build checks that it installed exactly
 its lockfile's packages, whatever installed them (`scripts/rpm-lock.py check`,
 run by `scripts/finalize.sh`).
 
+The lock workflow pushes with a GitHub App's token, not the workflow's own:
+the lockfile commit becomes the PR's head, and its checks (CI, Reproducibility)
+only count toward the merge if that push starts them as a normal
+`pull_request` run. A push with `GITHUB_TOKEN` starts them only once someone
+approves them, and runs started by `workflow_dispatch` aren't the PR's checks.
+Setting the App up, once:
+
+1. Create a GitHub App (Settings → Developer settings → GitHub Apps → New)
+   with no webhook, the repository permission **Contents: Read and write**
+   (Metadata: Read comes with it), and "Only on this account". Install it on
+   this repository only.
+2. Generate a private key for it.
+3. In this repository's Settings → Environments, create an environment named
+   `rpm-lock` (no protection rules, all branches). Add the private key's PEM
+   as the secret `RPM_LOCK_APP_PRIVATE_KEY`, and the App's Client ID as the
+   variable `RPM_LOCK_APP_CLIENT_ID`.
+4. If an Actions policy limits who can trigger workflows, add the App's bot
+   (`<app-slug>[bot]`) to its allowed actors, as for Renovate.
+
 Upstream keeps old packages only for a while: AlmaLinux moves them to
 vault.almalinux.org at each point release, and EPEL drops a package's old
 version soon after an update. A lockfile that old no longer builds until

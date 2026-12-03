@@ -8,15 +8,25 @@ name: RPM lock
 # does, on that PR: an unlocked build installs from the floating repositories
 # (rpms/<image>.repos), and the packages it installed become the new
 # lockfile. A locked build from that lockfile must then install exactly the
-# same packages before the lockfile is pushed. A commit pushed with the
-# workflow's token doesn't start other workflows, which is why the locked
-# build runs here, and why the checks job then starts CI and Reproducibility
-# on the pushed commit itself.
+# same packages before the lockfile is pushed.
+#
+# The push job commits both lockfiles at once and pushes them with a GitHub
+# App's token, not the workflow's own. That matters: the pushed commit is the
+# PR's new head, and its checks have to run as a pull_request synchronize,
+# like any other push, to be the PR's checks. A push with GITHUB_TOKEN starts
+# those runs only after someone approves them, and runs started any other way
+# (workflow_dispatch) don't count toward the PR's required checks. Setting up
+# the App: see "package sources" in README.md.
+#
+# The App's push starts this workflow again too. The guard job sees that the
+# head is the lock commit and skips the builds, since that run would only
+# repeat this one.
 
 on:
   pull_request:
     # Also whatever decides which packages a build installs: the kickstarts'
     # package lists, and the CIS remediations, which install packages too.
+    # Keep in sync with LOCK_INPUTS in the push job.
     paths:
       - ".github/workflows/rpm-lock.yml"
       - "*.pkr.hcl"
@@ -28,38 +38,73 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 defaults:
   run:
     shell: bash
 
 jobs:
-  lock:
-    name: Lock (${{ matrix.image }})
-    # Only a branch of this repository can be pushed to.
+  # Whether to lock at all: only a branch of this repository can be pushed
+  # to, and a head that is this workflow's own lock commit needs nothing.
+  guard:
+    name: Guard
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: 5
     permissions:
-      contents: write # push the lockfile to the branch
+      contents: read # read the head commit
+    outputs:
+      lock: ${{ steps.guard.outputs.lock }}
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      EVENT: ${{ github.event_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The push job's commits are authored as github-actions[bot], change
+      # only rpms/*.lock, and carry the RPM-Lock-Run trailer. A manual run
+      # always locks.
+      - name: Is the head this workflow's lock commit?
+        id: guard
+        run: |
+          lock=true
+          if [[ "${EVENT}" == pull_request ]]; then
+            commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}")"
+            author="$(jq -r .commit.author.email <<<"${commit}")"
+            message="$(jq -r .commit.message <<<"${commit}")"
+            others="$(jq -r '[.files[].filename | select(test("^rpms/[^/]+\\.lock$") | not)] | length' <<<"${commit}")"
+            if [[ "${author}" == "41898282+github-actions[bot]@users.noreply.github.com" && "${others}" == 0 ]] \
+              && grep -q '^RPM-Lock-Run: ' <<<"${message}"; then
+              echo "${HEAD_SHA} is the RPM lock workflow's own commit; nothing to lock."
+              lock=false
+            fi
+          fi
+          echo "lock=${lock}" >> "$GITHUB_OUTPUT"
+
+  lock:
+    name: Lock (${{ matrix.image }})
+    needs: guard
+    if: needs.guard.outputs.lock == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    # A newer push to the branch supersedes this run's builds. Per job, not
+    # per workflow, so the run the push job's own commit starts (whose lock
+    # jobs are skipped) cancels nothing.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-${{ matrix.image }}
+      cancel-in-progress: true
+    permissions:
+      contents: read # check out this private repo
     strategy:
       fail-fast: false
       matrix:
         image: [alma9, alma10]
     env:
       IMAGE: ${{ matrix.image }}
-      BRANCH: ${{ github.head_ref || github.ref_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.head_ref || github.ref_name }}
-          # The last step pushes with these credentials. No step uploads the
-          # workspace.
-          persist-credentials: true # zizmor: ignore[artipacked]
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Set up the build
         uses: $/.github/actions/setup-build
@@ -103,53 +148,131 @@ jobs:
             exit 1
           fi
 
-      # The two images' jobs push separately, so one may have to rebase onto
-      # the other's commit.
-      - name: Push the lockfile
-        run: |
-          if git diff --quiet -- "rpms/${IMAGE}.lock" && git ls-files --error-unmatch "rpms/${IMAGE}.lock" >/dev/null 2>&1; then
-            echo "rpms/${IMAGE}.lock is up to date"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "rpms/${IMAGE}.lock"
-          git commit -m "Update rpms/${IMAGE}.lock" -m "Written by the RPM lock workflow: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          for attempt in 1 2 3 4; do
-            if git push origin "HEAD:refs/heads/${BRANCH}"; then
-              exit 0
-            fi
-            sleep $((attempt * 5))
-            git pull --rebase origin "${BRANCH}"
-          done
-          exit 1
+      - name: Upload the lockfile
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: lock-${{ matrix.image }}
+          path: rpms/${{ matrix.image }}.lock
+          if-no-files-found: error
+          retention-days: 7
 
-  # The pushed commit is the PR's new head, and without this it gets no
-  # checks at all: a push with the workflow's token starts no workflow, with
-  # one exception, workflow_dispatch. Their check runs land on the commit, so
-  # they count toward the PR's required checks. Reproducibility always builds
-  # when dispatched.
-  checks:
-    name: Run checks on the lockfile commit
-    needs: lock
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) }}
+  # One commit with both lockfiles, so the PR's checks run once, on a head
+  # that has both. If either image failed to lock, nothing is pushed.
+  push:
+    name: Push the lockfiles
+    needs: [guard, lock]
+    if: needs.guard.outputs.lock == 'true' && needs.lock.result == 'success'
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 10
+    # The App's key is an environment secret, so that only this job can read
+    # it. No deployment is recorded.
+    environment:
+      name: rpm-lock
+      deployment: false
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-push
+      cancel-in-progress: false
     permissions:
-      actions: write # dispatch the CI and Reproducibility workflows
-      contents: read # read the branch's head
+      contents: read # check out this private repo; the App's token pushes
     env:
       BRANCH: ${{ github.head_ref || github.ref_name }}
       START_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      GH_TOKEN: ${{ github.token }}
+      # on.pull_request.paths. A commit since START_SHA that changes any of
+      # these, other than this workflow's own lock commits, has started a
+      # newer run, and that run's lockfiles win.
+      LOCK_INPUTS: >-
+        .github/workflows/rpm-lock.yml
+        *.pkr.hcl
+        http
+        rpms
+        scripts/cis-scan.sh
+        scripts/rpm-lock.py
     steps:
-      - name: Dispatch CI and Reproducibility
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the lockfiles
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: lock-*
+          path: ${{ runner.temp }}/locks
+          merge-multiple: true
+
+      # An installation token for the App, minted here (an RS256 JWT signed
+      # with the App's key, exchanged for a token scoped to this repository's
+      # contents) rather than with another third-party action. Revoked in the
+      # last step.
+      - name: Get the App's token
+        id: token
+        env:
+          CLIENT_ID: ${{ vars.RPM_LOCK_APP_CLIENT_ID }}
+          PRIVATE_KEY: ${{ secrets.RPM_LOCK_APP_PRIVATE_KEY }}
         run: |
-          head="$(gh api "repos/${GITHUB_REPOSITORY}/branches/${BRANCH}" --jq .commit.sha)"
-          if [[ "${head}" == "${START_SHA}" ]]; then
-            echo "Nothing was pushed to ${BRANCH}"
-            exit 0
+          if [[ -z "${CLIENT_ID}" || -z "${PRIVATE_KEY}" ]]; then
+            echo "::error::The RPM_LOCK_APP_CLIENT_ID variable or RPM_LOCK_APP_PRIVATE_KEY secret isn't set. A push with the workflow's own token wouldn't start the PR's checks; see \"package sources\" in README.md."
+            exit 1
           fi
-          for workflow in ci.yml reproducibility.yml; do
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" -f ref="${BRANCH}"
+          b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+          key="${RUNNER_TEMP}/app-key.pem"
+          trap 'rm -f "${key}"' EXIT
+          printf '%s\n' "${PRIVATE_KEY}" >"${key}"
+          now="$(date +%s)"
+          header="$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)"
+          payload="$(jq -cn --arg iss "${CLIENT_ID}" --argjson now "${now}" '{iat: ($now - 60), exp: ($now + 540), iss: $iss}' | b64url)"
+          signature="$(printf '%s.%s' "${header}" "${payload}" | openssl dgst -sha256 -sign "${key}" -binary | b64url)"
+          jwt="${header}.${payload}.${signature}"
+          api() { curl -fsS -H "Authorization: Bearer ${jwt}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "$@"; }
+          installation="$(api "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/installation" | jq -r .id)"
+          token="$(api -X POST "${GITHUB_API_URL}/app/installations/${installation}/access_tokens" \
+            -d "$(jq -cn --arg repo "${GITHUB_REPOSITORY#*/}" '{repositories: [$repo], permissions: {contents: "write"}}')" | jq -r .token)"
+          echo "::add-mask::${token}"
+          echo "token=${token}" >> "$GITHUB_OUTPUT"
+
+      - name: Commit and push
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+          LOCKS: ${{ runner.temp }}/locks
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          remote="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          read -ra inputs <<<"${LOCK_INPUTS}"
+          for attempt in 1 2 3 4; do
+            git fetch --quiet "${remote}" "refs/heads/${BRANCH}"
+            head="$(git rev-parse FETCH_HEAD)"
+            for commit in $(git rev-list "${START_SHA}..${head}"); do
+              if ! git log -1 --format=%B "${commit}" | grep -q '^RPM-Lock-Run: ' \
+                && ! git diff --quiet "${commit}^" "${commit}" -- "${inputs[@]}"; then
+                echo "::notice::${commit} on ${BRANCH} changes what the lockfiles depend on; the run for it writes them."
+                exit 0
+              fi
+            done
+            git checkout --quiet --detach "${head}"
+            cp "${LOCKS}"/*.lock rpms/
+            git add rpms/*.lock
+            if git diff --cached --quiet; then
+              echo "The lockfiles are up to date."
+              exit 0
+            fi
+            git diff --cached --stat
+            git commit --quiet -m "Update the RPM lockfiles" \
+              -m "Written by the RPM lock workflow: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+              -m "RPM-Lock-Run: ${GITHUB_RUN_ID}"
+            if git push --quiet "${remote}" "HEAD:refs/heads/${BRANCH}"; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
           done
+          exit 1
+
+      - name: Revoke the App's token
+        if: always() && steps.token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          curl -fsS -X DELETE -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" \
+            "${GITHUB_API_URL}/installation/token" || true
