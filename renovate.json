@@ -5,11 +5,10 @@
   ],
   "customDatasources": {
     "almalinux-iso": {
-      "description": "AlmaLinux boot ISO versions and SHA256 digests, parsed from the clearsigned CHECKSUM file that sits next to the ISO (lines look like 'SHA256 (AlmaLinux-9.8-x86_64-boot.iso) = <hex>'). Renovate doesn't check the signature; CI does, with verify-iso.sh.",
-      "defaultRegistryUrlTemplate": "{{{packageName}}}",
+      "description": "AlmaLinux boot ISO versions and SHA256 digests, parsed from the clearsigned CHECKSUM file that sits next to the ISO (lines look like 'SHA256 (AlmaLinux-9.8-x86_64-boot.iso) = <hex>'). That file lists only the latest ISO, so the current one is added back with the digest the template already pins (the manager passes it as packageName): Renovate looks the current version's digest up on every bump, and warns 'Could not determine new digest' if it can't. Renovate doesn't check the signature; CI does, with verify-iso.sh.",
       "format": "plain",
       "transformTemplates": [
-        "{\"releases\": [releases.$match(version, /^SHA256 \\(AlmaLinux-(\\d+\\.\\d+)-\\w+-boot\\.iso\\) = ([0-9a-f]{64})$/).{\"version\": groups[0], \"digest\": groups[1]}]}"
+        "($r := [releases.$match(version, /^SHA256 \\(AlmaLinux-(\\d+\\.\\d+)-\\w+-boot\\.iso\\) = ([0-9a-f]{64})$/).{\"version\": groups[0], \"digest\": groups[1]}]; {\"releases\": \"{{{currentValue}}}\" in $r.version ? $r : $append($r, [{\"version\": \"{{{currentValue}}}\", \"digest\": \"{{{packageName}}}\"}])})"
       ]
     },
     "rpm-repomd": {
@@ -21,11 +20,11 @@
       ]
     },
     "nix-installer": {
-      "description": "The latest Nix release, and the SHA-256 of its x86_64-linux tarball, from the official install script (nixos.org/nix/install redirects to the latest release's), which checks the tarball against that digest. CI checks it again.",
+      "description": "The latest Nix release, and the SHA-256 of its x86_64-linux tarball, from the official install script (nixos.org/nix/install redirects to the latest release's), which checks the tarball against that digest. CI checks it again. The script names only the latest release, so the current one is added back with the digest setup-build already pins (the manager passes it as packageName): Renovate looks the current version's digest up on every bump, and warns 'Could not determine new digest' if it can't.",
       "defaultRegistryUrlTemplate": "https://nixos.org/nix/install",
       "format": "plain",
       "transformTemplates": [
-        "($t := $join(releases.version, \"\\n\"); {\"releases\": [{\"version\": $match($t, /nix-([0-9]+\\.[0-9]+\\.[0-9]+)-x86_64-linux\\.tar\\.xz/)[0].groups[0], \"digest\": $match($t, /Linux\\.x86_64\\)\\nhash=([0-9a-f]{64})\\npath=[^\\n]*-x86_64-linux\\.tar\\.xz\\n/)[0].groups[0]}]})"
+        "($t := $join(releases.version, \"\\n\"); $r := [{\"version\": $match($t, /nix-([0-9]+\\.[0-9]+\\.[0-9]+)-x86_64-linux\\.tar\\.xz/)[0].groups[0], \"digest\": $match($t, /Linux\\.x86_64\\)\\nhash=([0-9a-f]{64})\\npath=[^\\n]*-x86_64-linux\\.tar\\.xz\\n/)[0].groups[0]}]; {\"releases\": \"{{{currentValue}}}\" in $r.version ? $r : $append($r, [{\"version\": \"{{{currentValue}}}\", \"digest\": \"{{{packageName}}}\"}])})"
       ]
     }
   },
@@ -41,8 +40,9 @@
       ],
       "datasourceTemplate": "custom.almalinux-iso",
       "depNameTemplate": "AlmaLinux {{{major}}} {{{arch}}} boot ISO",
-      "packageNameTemplate": "{{{isoDir}}}/CHECKSUM",
-      "versioningTemplate": "loose"
+      "packageNameTemplate": "{{{currentDigest}}}",
+      "versioningTemplate": "loose",
+      "registryUrlTemplate": "{{{isoDir}}}/CHECKSUM"
     },
     {
       "customType": "regex",
@@ -92,7 +92,8 @@
       ],
       "datasourceTemplate": "custom.nix-installer",
       "depNameTemplate": "Nix installer",
-      "versioningTemplate": "semver"
+      "versioningTemplate": "semver",
+      "packageNameTemplate": "{{{currentDigest}}}"
     }
   ],
   "packageRules": [
