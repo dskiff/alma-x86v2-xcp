@@ -8,15 +8,22 @@ name: RPM lock
 # does, on that PR: an unlocked build installs from the floating repositories
 # (rpms/<image>.repos), and the packages it installed become the new
 # lockfile. A locked build from that lockfile must then install exactly the
-# same packages before the lockfile is pushed. A commit pushed with the
-# workflow's token doesn't start other workflows, which is why the locked
-# build runs here, and why the checks job then starts CI and Reproducibility
-# on the pushed commit itself.
+# same packages before the lockfile is pushed.
+#
+# This workflow has no secrets and doesn't push: the lock jobs upload the
+# lockfiles, and RPM lock push (rpm-lock-push.yml), which runs from main when
+# this run completes, commits them to the branch with a GitHub App's token.
+# See that workflow for why.
+#
+# That push starts this workflow again. The guard job sees that the head is
+# the lock commit and skips the builds, since that run would only repeat
+# this one.
 
 on:
   pull_request:
     # Also whatever decides which packages a build installs: the kickstarts'
     # package lists, and the CIS remediations, which install packages too.
+    # Keep in sync with LOCK_INPUTS in rpm-lock-push.yml.
     paths:
       - ".github/workflows/rpm-lock.yml"
       - "*.pkr.hcl"
@@ -28,38 +35,125 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 defaults:
   run:
     shell: bash
 
 jobs:
-  lock:
-    name: Lock (${{ matrix.image }})
-    # Only a branch of this repository can be pushed to.
+  # Whether to lock at all: only a branch of this repository can be pushed
+  # to, and a head whose lockfiles are already a lock run's output for the
+  # same inputs needs nothing.
+  guard:
+    name: Guard
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: 5
     permissions:
-      contents: write # push the lockfile to the branch
+      actions: read # read the named lock run and its artifacts
+      contents: read # read the head commit and its lockfiles
+    outputs:
+      lock: ${{ steps.guard.outputs.lock }}
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      HEAD_REF: ${{ github.head_ref }}
+      EVENT: ${{ github.event_name }}
+      # The matrix's images: keep in sync.
+      IMAGES: alma9 alma10
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The builds are skipped only when the head checks out as a lock
+      # commit by content, not by who made it: it has one parent and changes
+      # only rpms/*.lock; its RPM-Lock-Run trailer names a run of this
+      # workflow on this branch; nothing between that run's commit and the
+      # head's parent changed a lock input; and every image's lockfile at
+      # the head is byte for byte that run's artifact. A commit that only
+      # pretends to be one, or one that locked some images only, gets the
+      # builds. A manual run always builds.
+      - name: Is the head a lock commit?
+        id: guard
+        run: |
+          # This workflow's on.pull_request.paths: keep in sync, with
+          # rpm-lock-push.yml's.
+          is_input() {
+            case "$1" in
+              .github/workflows/rpm-lock.yml | http/* | rpms/* | scripts/cis-scan.sh | scripts/rpm-lock.py) return 0 ;;
+              */*) return 1 ;;
+              *.pkr.hcl) return 0 ;;
+            esac
+            return 1
+          }
+          is_lock_commit() {
+            local repo="repos/${GITHUB_REPOSITORY}" commit run_id run parent compare sha files image ids zip want have
+            commit="$(gh api "${repo}/commits/${HEAD_SHA}")" || return 1
+            jq -e '(.parents | length) == 1 and (.files | length) > 0 and (.files | length) < 300
+                and all(.files[]; .filename | test("^rpms/[a-z0-9]+\\.lock$"))' <<<"${commit}" >/dev/null || return 1
+            run_id="$(jq -r .commit.message <<<"${commit}" | sed -n 's/^RPM-Lock-Run: \([0-9]\{1,20\}\)$/\1/p' | tail -n1)"
+            [[ -n "${run_id}" ]] || return 1
+            run="$(gh api "${repo}/actions/runs/${run_id}")" || return 1
+            jq -e --arg repo "${GITHUB_REPOSITORY}" --arg branch "${HEAD_REF}" '
+                .path == ".github/workflows/rpm-lock.yml"
+                and .head_repository.full_name == $repo
+                and .head_branch == $branch' <<<"${run}" >/dev/null || return 1
+            parent="$(jq -r '.parents[0].sha' <<<"${commit}")"
+            if [[ "$(jq -r .head_sha <<<"${run}")" != "${parent}" ]]; then
+              compare="$(gh api "${repo}/compare/$(jq -r .head_sha <<<"${run}")...${parent}")" || return 1
+              jq -e '.status == "ahead" and .total_commits <= 250' <<<"${compare}" >/dev/null || return 1
+              for sha in $(jq -r '.commits[].sha' <<<"${compare}"); do
+                files="$(gh api "${repo}/commits/${sha}?per_page=300" --jq '[.files[].filename]')" || return 1
+                [[ "$(jq length <<<"${files}")" -lt 300 ]] || return 1
+                while read -r file; do
+                  if is_input "${file}"; then
+                    echo "${sha} changed ${file} after run ${run_id}'s commit."
+                    return 1
+                  fi
+                done < <(jq -r '.[]' <<<"${files}")
+              done
+            fi
+            zip="$(mktemp)"
+            for image in ${IMAGES}; do
+              ids="$(gh api "${repo}/actions/runs/${run_id}/artifacts?name=lock-${image}" --jq '[.artifacts[] | select(.expired | not) | .id] | join(" ")')" || return 1
+              read -ra ids <<<"${ids}"
+              [[ ${#ids[@]} -eq 1 ]] || { echo "Run ${run_id} has no single lockfile for ${image}."; return 1; }
+              gh api "${repo}/actions/artifacts/${ids[0]}/zip" >"${zip}" || return 1
+              [[ "$(unzip -Z1 "${zip}")" == "${image}.lock" ]] || return 1
+              want="$(unzip -p "${zip}" "${image}.lock" | git hash-object --no-filters --stdin)"
+              have="$(gh api "${repo}/contents/rpms/${image}.lock?ref=${HEAD_SHA}" --jq 'select(.type == "file") | .sha')" || return 1
+              [[ -n "${have}" && "${want}" == "${have}" ]] || { echo "rpms/${image}.lock isn't run ${run_id}'s."; return 1; }
+            done
+          }
+          lock=true
+          if [[ "${EVENT}" == pull_request ]] && is_lock_commit; then
+            echo "${HEAD_SHA} holds the lockfiles RPM lock run wrote for these inputs; nothing to lock."
+            lock=false
+          fi
+          echo "lock=${lock}" >> "$GITHUB_OUTPUT"
+
+  lock:
+    name: Lock (${{ matrix.image }})
+    needs: guard
+    if: needs.guard.outputs.lock == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    # A newer push to the branch supersedes this run's builds. Per job, not
+    # per workflow, so the run that the lock commit itself starts (whose lock
+    # jobs are skipped) cancels nothing.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-${{ matrix.image }}
+      cancel-in-progress: true
+    permissions:
+      contents: read # check out the repo
     strategy:
       fail-fast: false
       matrix:
         image: [alma9, alma10]
     env:
       IMAGE: ${{ matrix.image }}
-      BRANCH: ${{ github.head_ref || github.ref_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.head_ref || github.ref_name }}
-          # The last step pushes with these credentials. No step uploads the
-          # workspace.
-          persist-credentials: true # zizmor: ignore[artipacked]
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Set up the build
         uses: $/.github/actions/setup-build
@@ -103,53 +197,10 @@ jobs:
             exit 1
           fi
 
-      # The two images' jobs push separately, so one may have to rebase onto
-      # the other's commit.
-      - name: Push the lockfile
-        run: |
-          if git diff --quiet -- "rpms/${IMAGE}.lock" && git ls-files --error-unmatch "rpms/${IMAGE}.lock" >/dev/null 2>&1; then
-            echo "rpms/${IMAGE}.lock is up to date"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "rpms/${IMAGE}.lock"
-          git commit -m "Update rpms/${IMAGE}.lock" -m "Written by the RPM lock workflow: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          for attempt in 1 2 3 4; do
-            if git push origin "HEAD:refs/heads/${BRANCH}"; then
-              exit 0
-            fi
-            sleep $((attempt * 5))
-            git pull --rebase origin "${BRANCH}"
-          done
-          exit 1
-
-  # The pushed commit is the PR's new head, and without this it gets no
-  # checks at all: a push with the workflow's token starts no workflow, with
-  # one exception, workflow_dispatch. Their check runs land on the commit, so
-  # they count toward the PR's required checks. Reproducibility always builds
-  # when dispatched.
-  checks:
-    name: Run checks on the lockfile commit
-    needs: lock
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      actions: write # dispatch the CI and Reproducibility workflows
-      contents: read # read the branch's head
-    env:
-      BRANCH: ${{ github.head_ref || github.ref_name }}
-      START_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - name: Dispatch CI and Reproducibility
-        run: |
-          head="$(gh api "repos/${GITHUB_REPOSITORY}/branches/${BRANCH}" --jq .commit.sha)"
-          if [[ "${head}" == "${START_SHA}" ]]; then
-            echo "Nothing was pushed to ${BRANCH}"
-            exit 0
-          fi
-          for workflow in ci.yml reproducibility.yml; do
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" -f ref="${BRANCH}"
-          done
+      - name: Upload the lockfile
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: lock-${{ matrix.image }}
+          path: rpms/${{ matrix.image }}.lock
+          if-no-files-found: error
+          retention-days: 7

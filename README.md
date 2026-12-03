@@ -110,6 +110,45 @@ the change that needs it. Every locked build checks that it installed exactly
 its lockfile's packages, whatever installed them (`scripts/rpm-lock.py check`,
 run by `scripts/finalize.sh`).
 
+The lockfile commit is made by a second workflow,
+`.github/workflows/rpm-lock-push.yml`, as a GitHub App rather than with the
+workflow's own token: the commit becomes the PR's head, and its checks (CI,
+Reproducibility) only count toward the merge if the push starts them as a
+normal `pull_request` run. A push with `GITHUB_TOKEN` starts them only once
+someone approves them, and runs started by `workflow_dispatch` aren't the PR's
+checks. The push workflow runs on `workflow_run`, so always as it is on
+`main`; the App's key is a secret of an environment that only `main` may use,
+so a workflow added or changed on a branch can't read it. It reads the
+branch and the lockfiles only through the API, checks the lockfiles' format
+and that their repositories are the branch's `rpms/<image>.repos`, and
+commits through the API, so GitHub signs the commit as the App's bot. A lock
+commit, like any push, dismisses the PR's approvals. On the lock commit, RPM
+lock skips its builds only if the head's lockfiles are byte for byte the
+named lock run's, for the same inputs; a lock that covered only some images
+builds again, so the failed image shows on the PR.
+
+Setting the App up, once, in this order (the environment must exist, limited
+to `main`, before the workflow that names it is merged: a job naming a
+missing environment creates it, unrestricted):
+
+1. Protect what the App's token could otherwise write to. Only `main` has a
+   ruleset, and Contents: write reaches every other ref: add a tag ruleset
+   for `v*` and a branch ruleset for `image-digests`, neither with the App as
+   a bypass actor, and turn on immutable releases.
+2. In Settings → Environments, create an environment named `rpm-lock`, with
+   Deployment branches set to "Selected branches" and only `main` allowed.
+3. Create a GitHub App (Settings → Developer settings → GitHub Apps → New):
+   no webhook, no events, "Only on this account", and one repository
+   permission, **Contents: Read and write** (Metadata: Read comes with it).
+   Install it on this repository only. Don't add it to any ruleset's bypass
+   list.
+4. Generate a private key for it. In the `rpm-lock` environment, add the
+   PEM as the secret `RPM_LOCK_APP_PRIVATE_KEY` and the App's Client ID as
+   the variable `RPM_LOCK_APP_CLIENT_ID`, and the App's slug (the last part
+   of its public page's URL) as the variable `RPM_LOCK_APP_SLUG`.
+5. If an Actions policy limits who can trigger workflows, add the App's bot
+   (`<slug>[bot]`) to its allowed actors, as for Renovate.
+
 Upstream keeps old packages only for a while: AlmaLinux moves them to
 vault.almalinux.org at each point release, and EPEL drops a package's old
 version soon after an update. A lockfile that old no longer builds until
