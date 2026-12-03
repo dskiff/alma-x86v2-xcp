@@ -51,24 +51,65 @@ runs:
       with:
         version: ${{ steps.version.outputs.packer }}
 
-    # Single-user Nix, only to fetch devbox.lock's store paths: the release
-    # tarball is pinned by its SHA-256, and what it fetches by the store
-    # paths and the binary cache's signatures. Not added to PATH.
-    - name: Install Nix
+    # Nix, single-user and not on PATH, only to fetch devbox.lock's store
+    # paths. Renovate bumps its version and the release tarball's SHA-256
+    # together (renovate.json). Both the tarball and the paths are kept in
+    # the Actions cache, keyed by them, so once an entry is saved a build
+    # needs neither releases.nixos.org nor cache.nixos.org. As with the RPM
+    # cache below, entries saved on main serve every branch and PR. Nothing
+    # restored is trusted: the tarball is checked against its SHA-256, and
+    # Nix accepts a path only with the NixOS cache's signature.
+    - name: Nix cache key
       if: steps.version.outputs.host-tools == 'devbox'
+      id: nix
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         NIX_VERSION: "2.34.6"
         NIX_SHA256: 311b9f406f0239ef640a1e3fbea1df1bac9d3a7c316c4def30df3206dd964960
       run: |
+        paths=$("${GITHUB_ACTION_PATH}/devbox-tools.sh" paths . qemu xfsprogs lvm2)
+        key="nix-v1-$(printf '%s\n' "${NIX_SHA256}" "${paths}" | sha256sum | cut -c1-64)"
+        {
+          echo "key=${key}"
+          echo "path=${RUNNER_TEMP}/nix-cache"
+          echo "version=${NIX_VERSION}"
+          echo "sha256=${NIX_SHA256}"
+        } >>"${GITHUB_OUTPUT}"
+        echo "Nix cache key: ${key}"
+
+    # A tag, as above. An older entry (by the prefix) still serves whatever
+    # paths it shares with this one.
+    - name: Restore the Nix cache
+      if: steps.version.outputs.host-tools == 'devbox'
+      id: nix-restore
+      uses: actions/cache/restore@v6.1.0 # zizmor: ignore[unpinned-uses]
+      with:
+        path: ${{ steps.nix.outputs.path }}
+        key: ${{ steps.nix.outputs.key }}
+        restore-keys: nix-v1-
+
+    - name: Install Nix
+      if: steps.version.outputs.host-tools == 'devbox'
+      shell: bash
+      env:
+        NIX_VERSION: ${{ steps.nix.outputs.version }}
+        NIX_SHA256: ${{ steps.nix.outputs.sha256 }}
+        NIX_CACHE: ${{ steps.nix.outputs.path }}
+      run: |
         dist="nix-${NIX_VERSION}-x86_64-linux"
-        curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${dist}.tar.xz" \
-          "https://releases.nixos.org/nix/nix-${NIX_VERSION}/${dist}.tar.xz"
-        echo "${NIX_SHA256}  ${RUNNER_TEMP}/${dist}.tar.xz" | sha256sum -c -
-        tar -xJf "${RUNNER_TEMP}/${dist}.tar.xz" -C "${RUNNER_TEMP}"
+        tarball="${NIX_CACHE}/${dist}.tar.xz"
+        mkdir -p "${NIX_CACHE}"
+        if ! echo "${NIX_SHA256}  ${tarball}" | sha256sum -c --status - 2>/dev/null; then
+          rm -f "${NIX_CACHE}"/nix-*.tar.xz
+          curl -fsSL --retry 3 -o "${tarball}" \
+            "https://releases.nixos.org/nix/nix-${NIX_VERSION}/${dist}.tar.xz"
+          echo "${NIX_SHA256}  ${tarball}" | sha256sum -c -
+        fi
+        tar -xJf "${tarball}" -C "${RUNNER_TEMP}"
         sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" /nix
         "${RUNNER_TEMP}/${dist}/install" --no-daemon --no-channel-add --no-modify-profile
-        rm -rf "${RUNNER_TEMP:?}/${dist}" "${RUNNER_TEMP}/${dist}.tar.xz"
+        rm -rf "${RUNNER_TEMP:?}/${dist}"
 
     # Ahead of Ubuntu's on PATH, so Packer, finalize.sh and the boot test run
     # these. finalize.sh passes PATH through sudo, so the disk is repacked
@@ -78,8 +119,34 @@ runs:
       if: steps.version.outputs.host-tools == 'devbox'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
+      env:
+        NIX_CACHE: ${{ steps.nix.outputs.path }}
       run: |
-        "${GITHUB_ACTION_PATH}/devbox-tools.sh" install . qemu xfsprogs lvm2
+        "${GITHUB_ACTION_PATH}/devbox-tools.sh" install . "${NIX_CACHE}" qemu xfsprogs lvm2
+
+    # Only when the key wasn't there already (entries can't be overwritten),
+    # rewritten to hold just this key's paths, so an older entry restored by
+    # the prefix doesn't carry its stale ones along.
+    - name: Prepare the Nix cache
+      if: >-
+        steps.version.outputs.host-tools == 'devbox'
+        && steps.nix-restore.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        NIX_CACHE: ${{ steps.nix.outputs.path }}
+      run: |
+        "${GITHUB_ACTION_PATH}/devbox-tools.sh" save . "${NIX_CACHE}" qemu xfsprogs lvm2
+
+    # A tag, as above.
+    - name: Save the Nix cache
+      if: >-
+        steps.version.outputs.host-tools == 'devbox'
+        && steps.nix-restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6.1.0 # zizmor: ignore[unpinned-uses]
+      with:
+        path: ${{ steps.nix.outputs.path }}
+        key: ${{ steps.nix.outputs.key }}
 
     # mtools and dosfstools for the boot test's seed disk, createrepo-c for
     # the local repository scripts/rpm-lock.py builds, zstd for compressing
@@ -104,9 +171,11 @@ runs:
         for tool in qemu-system-x86_64 qemu-img mkfs.xfs lvm; do
           echo "${tool}: $(sudo -n env "PATH=${PATH}" sh -c "command -v ${tool}")"
         done
-        qemu-system-x86_64 --version | head -n 1
+        # sed reads all of its input, so the tool never writes to a closed
+        # pipe (head would leave it to SIGPIPE, a failure under pipefail).
+        qemu-system-x86_64 --version | sed -n 1p
         mkfs.xfs -V
-        sudo -n env "PATH=${PATH}" lvm version | head -n 1
+        sudo -n env "PATH=${PATH}" lvm version | sed -n 1p
 
     # The locked RPMs (rpms/<image>.lock), kept in the Actions cache so a
     # release tag still rebuilds after upstream deletes its packages: EPEL

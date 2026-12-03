@@ -328,6 +328,13 @@ class HelpersTest(unittest.TestCase):
         d = rc.runner_diff(RUNNER, dict(RUNNER, kernel="7", qemu="11"))
         self.assertEqual(d["tools"], [("qemu", "missing", "11")])
         self.assertEqual(d["host"], [("kernel", "7.0.0-1020-azure", "7")])
+        # Where devbox.lock's tools came from is a tool, not the host.
+        d = rc.runner_diff(
+            dict(RUNNER, mkfs_xfs_path="/nix/store/a-xfsprogs/bin/mkfs.xfs"),
+            dict(RUNNER, mkfs_xfs_path="/nix/store/b-xfsprogs/bin/mkfs.xfs", lvm_path="/usr/sbin/lvm"),
+        )
+        self.assertEqual([k for k, _, _ in d["tools"]], ["mkfs_xfs_path", "lvm_path"])
+        self.assertEqual(d["host"], [])
 
     def test_ledger_bracket_uses_each_commits_first_build(self):
         commits = [{"sha": SHA1}, {"sha": SHA2}, {"sha": "3" * 40}]

@@ -36,7 +36,9 @@ Packer, QEMU and, on Linux, xfsprogs and LVM at the versions `devbox.json`
 pins. CI fetches the very same builds of QEMU, xfsprogs and LVM, the Nix store
 paths `devbox.lock` records (`.github/actions/setup-build/devbox-tools.sh`),
 rather than the runner's Ubuntu packages, so a new version reaches the images
-only through a Renovate PR. Packer is HashiCorp's release of the pinned
+only through a Renovate PR. It keeps them, and the Nix release that fetches
+them, in the GitHub Actions cache; each path is still checked against
+cache.nixos.org's signature. Packer is HashiCorp's release of the pinned
 version.
 
 Each build writes `output/alma_<major>_<commit>_<timestamp>/`, Follow the

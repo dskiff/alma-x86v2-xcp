@@ -19,6 +19,14 @@
       "transformTemplates": [
         "{\"releases\": [releases.$match(version, /^\\s*<revision>(\\d+)<\\/revision>\\s*$/).{\"version\": groups[0]}]}"
       ]
+    },
+    "nix-installer": {
+      "description": "The latest Nix release, and the SHA-256 of its x86_64-linux tarball, from the official install script (nixos.org/nix/install redirects to the latest release's), which checks the tarball against that digest. CI checks it again.",
+      "defaultRegistryUrlTemplate": "https://nixos.org/nix/install",
+      "format": "plain",
+      "transformTemplates": [
+        "($t := $join(releases.version, \"\\n\"); {\"releases\": [{\"version\": $match($t, /nix-([0-9]+\\.[0-9]+\\.[0-9]+)-x86_64-linux\\.tar\\.xz/)[0].groups[0], \"digest\": $match($t, /Linux\\.x86_64\\)\\nhash=([0-9a-f]{64})\\npath=[^\\n]*-x86_64-linux\\.tar\\.xz\\n/)[0].groups[0]}]})"
+      ]
     }
   },
   "customManagers": [
@@ -72,6 +80,19 @@
       ],
       "datasourceTemplate": "custom.rpm-repomd",
       "versioningTemplate": "loose"
+    },
+    {
+      "customType": "regex",
+      "description": "Bump the Nix that setup-build installs (to fetch devbox.lock's store paths) together with its release tarball's SHA-256.",
+      "managerFilePatterns": [
+        "/^\\.github/actions/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "NIX_VERSION: \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"\\s+NIX_SHA256: (?<currentDigest>[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "custom.nix-installer",
+      "depNameTemplate": "Nix installer",
+      "versioningTemplate": "semver"
     }
   ],
   "packageRules": [
