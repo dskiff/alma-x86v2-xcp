@@ -45,6 +45,11 @@ epel-release
 xe-guest-utilities-latest
 
 cloud-init
+# cloud-init checks user-data against its schema, and warns of invalid or
+# deprecated keys, only when jsonschema is installed: without it, it skips
+# the check without a word, and `cloud-init schema` doesn't work.
+# AlmaLinux 9's cloud-init requires it; AlmaLinux 10's doesn't.
+python3-jsonschema
 dracut-config-generic
 -dracut-config-rescue
 
