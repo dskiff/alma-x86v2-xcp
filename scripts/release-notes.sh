@@ -105,6 +105,12 @@ package_diff() {
 tmp=$(mktemp -d)
 trap 'rm -rf "${tmp}"' EXIT
 
+# GH_REPO is set in the release workflow; elsewhere the README isn't linked.
+readme="the README's reproducible builds section"
+if [[ -n "${GH_REPO:-}" ]]; then
+  readme="[reproducible builds](${GITHUB_SERVER_URL:-https://github.com}/${GH_REPO}/blob/${tag}/README.md#reproducible-builds)"
+fi
+
 titles=()
 {
   echo "## Why"
@@ -117,7 +123,7 @@ titles=()
   echo
   echo "## Images"
   echo
-  echo "| Image | AlmaLinux | Boot ISO | SHA-256 of the .vhd.zst |"
+  echo "| Image | AlmaLinux | Boot ISO | SHA-256 of the .vhd |"
   echo "| --- | --- | --- | --- |"
   for i in ${order}; do
     image=${images[i]}
@@ -129,12 +135,20 @@ titles=()
       echo "ERROR: ${stem}.SHA256SUMS is missing" >&2
       exit 1
     fi
-    digest=$(awk -v f="${stem}.vhd.zst" '$2 == f { print $1 }' "${sums}")
+    # The decompressed .vhd's: the one a rebuild of this release reproduces.
+    # (The .vhd.zst's bytes depend on the zstd that compressed it.)
+    digest=$(awk -v f="${stem}.vhd" '$2 == f { print $1 }' "${sums}")
+    if [[ ! "${digest}" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "ERROR: ${stem}.SHA256SUMS has no digest for ${stem}.vhd" >&2
+      exit 1
+    fi
     iso=$(sed -nE 's|^[[:space:]]*iso_url[[:space:]]*=[[:space:]]*"[^"]*/([^/"]+)".*$|\1|p' "${image}.pkr.hcl")
     echo "| ${image} | ${version} | \`${iso}\` | \`${digest}\` |"
   done
   echo
-  echo "Each \`.SHA256SUMS\` also covers the decompressed \`.vhd\`. Each \`.content-digest\` is the image's content digest, which a rebuild of the same commit reproduces (\`scripts/image-digest.sh\`). Each \`.evidence.tar.gz\` holds the build's package list, CIS scan report, content digest manifests and serial log."
+  echo "The images are reproducible: building this release's commit again gives the same \`.vhd\`, byte for byte, so its SHA-256 above is the one to check (\`zstd -d\` the \`.vhd.zst\`, then \`sha256sum\`). See ${readme}."
+  echo
+  echo "Each \`.SHA256SUMS\` covers the \`.vhd\` and the \`.vhd.zst\`. Each \`.content-digest\` is the image's content digest (\`scripts/image-digest.sh\`), which a rebuild also reproduces. Each \`.evidence.tar.gz\` holds the build's package list, CIS scan report, content digest manifests and serial log."
   echo
   if [[ -z "${base}" ]]; then
     echo "## Package changes"
