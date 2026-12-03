@@ -133,6 +133,11 @@ What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
   That catches what a side-by-side build can't: anything that depends on the
   date, or on the runner's tools as they're updated.
 
+`release/inputs.toml` sorts every file in the repo by what it can do to an
+image: packages, installer ISO, image definition, build tooling, or not an
+input. `scripts/release-inputs.py classify <tag>` says which of these changed
+since a release, per image; CI fails if a tracked file isn't in the table.
+
 The build evidence isn't part of the image, and some of it differs on every
 build: `build_info.yaml` (the build's time and release), `anaconda-post.log`
 (the build's throwaway SSH key) and the CIS scan's `oscap_arf.xml` and

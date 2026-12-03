@@ -129,6 +129,14 @@ jobs:
       - name: shellcheck
         run: git ls-files -z -- '*.sh' | xargs -0 "${RUNNER_TEMP}/venv/bin/shellcheck"
 
+      # Every tracked file must be in exactly one entry of the class table
+      # (release/inputs.toml), so a new file gets a class on purpose.
+      - name: Class table
+        run: python3 scripts/release-inputs.py check
+
+      - name: Python tests
+        run: python3 -m unittest discover -s scripts/tests -v
+
       # Settings in ruff.toml.
       - name: ruff
         run: |
