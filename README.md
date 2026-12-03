@@ -110,22 +110,28 @@ the change that needs it. Every locked build checks that it installed exactly
 its lockfile's packages, whatever installed them (`scripts/rpm-lock.py check`,
 run by `scripts/finalize.sh`).
 
-The lock workflow pushes with a GitHub App's token, not the workflow's own:
-the lockfile commit becomes the PR's head, and its checks (CI, Reproducibility)
-only count toward the merge if that push starts them as a normal
-`pull_request` run. A push with `GITHUB_TOKEN` starts them only once someone
-approves them, and runs started by `workflow_dispatch` aren't the PR's checks.
-Setting the App up, once:
+The lockfile commit is pushed by a second workflow,
+`.github/workflows/rpm-lock-push.yml`, with a GitHub App's token rather than
+the workflow's own: the commit becomes the PR's head, and its checks (CI,
+Reproducibility) only count toward the merge if that push starts them as a
+normal `pull_request` run. A push with `GITHUB_TOKEN` starts them only once
+someone approves them, and runs started by `workflow_dispatch` aren't the PR's
+checks. The push workflow runs on `workflow_run`, so always as it is on
+`main`, and the App's key is a secret of an environment that only `main` may
+use: a workflow added or changed on a branch can't read it. Setting the App
+up, once:
 
-1. Create a GitHub App (Settings → Developer settings → GitHub Apps → New)
-   with no webhook, the repository permission **Contents: Read and write**
-   (Metadata: Read comes with it), and "Only on this account". Install it on
-   this repository only.
+1. Create a GitHub App (Settings → Developer settings → GitHub Apps → New):
+   no webhook, no events, "Only on this account", and one repository
+   permission, **Contents: Read and write** (Metadata: Read comes with it).
+   Install it on this repository only. Don't add it to any ruleset's bypass
+   list.
 2. Generate a private key for it.
 3. In this repository's Settings → Environments, create an environment named
-   `rpm-lock` (no protection rules, all branches). Add the private key's PEM
-   as the secret `RPM_LOCK_APP_PRIVATE_KEY`, and the App's Client ID as the
-   variable `RPM_LOCK_APP_CLIENT_ID`.
+   `rpm-lock`, with Deployment branches set to "Selected branches" and only
+   `main` allowed. Add the private key's PEM as the secret
+   `RPM_LOCK_APP_PRIVATE_KEY`, and the App's Client ID as the variable
+   `RPM_LOCK_APP_CLIENT_ID`.
 4. If an Actions policy limits who can trigger workflows, add the App's bot
    (`<app-slug>[bot]`) to its allowed actors, as for Renovate.
 

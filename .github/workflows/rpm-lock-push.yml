@@ -1,0 +1,199 @@
+name: RPM lock push
+
+# Commits the lockfiles an RPM lock run wrote (rpm-lock.yml) to the branch it
+# ran on, and pushes them with a GitHub App's installation token.
+#
+# Why an App: the commit becomes the PR's new head, and its checks only count
+# toward the merge if the push starts them as a normal pull_request run. A
+# push with GITHUB_TOKEN starts those runs only once someone approves them,
+# and runs started by workflow_dispatch aren't the PR's checks.
+#
+# Why a separate workflow: workflow_run always runs this file as it is on
+# main, never a PR's copy. The App's key is a secret of the rpm-lock
+# environment, which only main may use, so a workflow added or changed on a
+# branch can't read it; changing this one takes a reviewed merge to main.
+#
+# Nothing from the branch runs here. The RPM lock run's artifacts are data:
+# only files named <image>.lock are taken, and only into rpms/. Setting up
+# the App and the environment: see "package sources" in README.md.
+
+on:
+  # Safe here: nothing from the branch is run, see above.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [RPM lock]
+    types: [completed]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  push:
+    name: Push the lockfiles
+    # Only a successful run, of a branch of this repository.
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.head_branch != github.event.repository.default_branch
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    # No deployment is recorded.
+    environment:
+      name: rpm-lock
+      deployment: false
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    permissions:
+      actions: read # download the RPM lock run's artifacts
+      contents: read # fetch the branch; the App's token pushes
+    env:
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      START_SHA: ${{ github.event.workflow_run.head_sha }}
+      LOCK_RUN_ID: ${{ github.event.workflow_run.id }}
+      LOCKS: ${{ runner.temp }}/locks
+      GH_TOKEN: ${{ github.token }}
+      # rpm-lock.yml's on.pull_request.paths. A commit since START_SHA that
+      # changes any of these, other than this workflow's own lock commits,
+      # has started a newer RPM lock run, and that run's lockfiles win.
+      LOCK_INPUTS: >-
+        .github/workflows/rpm-lock.yml
+        *.pkr.hcl
+        http
+        rpms
+        scripts/cis-scan.sh
+        scripts/rpm-lock.py
+    steps:
+      # A run whose guard skipped the builds (the head was already a lock
+      # commit) uploaded nothing. Downloaded with the API rather than an
+      # action, so that nothing but git, unzip and the shell runs here.
+      - name: Download the lockfiles
+        id: artifacts
+        run: |
+          mkdir -p "${LOCKS}"
+          ids="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${LOCK_RUN_ID}/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name | startswith("lock-")) | .id')"
+          found=false
+          for id in ${ids}; do
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" >"${RUNNER_TEMP}/lock.zip"
+            unzip -o -q "${RUNNER_TEMP}/lock.zip" -d "${LOCKS}"
+            found=true
+          done
+          echo "found=${found}" >> "$GITHUB_OUTPUT"
+          ls -la "${LOCKS}"
+
+      # The branch's history, without checking anything of it out through
+      # an action. Only git reads it.
+      - name: Fetch the branch
+        if: steps.artifacts.outputs.found == 'true'
+        run: |
+          shopt -s nullglob
+          for file in "${LOCKS}"/* "${LOCKS}"/.*; do
+            [[ "$(basename "${file}")" == . || "$(basename "${file}")" == .. ]] && continue
+            name="$(basename "${file}")"
+            if [[ ! "${name}" =~ ^[a-z0-9]+\.lock$ || -L "${file}" || ! -f "${file}" ]]; then
+              echo "::error::Unexpected file in the lockfile artifacts: ${name}"
+              exit 1
+            fi
+          done
+          git init --quiet repo
+          cd repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # START_SHA too, in case the branch has moved on without it.
+          git -c "http.extraheader=Authorization: basic $(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)" \
+            fetch --quiet "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "refs/heads/${BRANCH}" "${START_SHA}"
+          git checkout --quiet --detach "${START_SHA}"
+
+      - name: Anything to push?
+        id: changed
+        if: steps.artifacts.outputs.found == 'true'
+        working-directory: repo
+        run: |
+          cp "${LOCKS}"/*.lock rpms/
+          if git diff --quiet -- rpms/ && [[ -z "$(git ls-files --others -- rpms/)" ]]; then
+            echo "The lockfiles are up to date."
+            echo "push=false" >> "$GITHUB_OUTPUT"
+          else
+            git status --short -- rpms/
+            echo "push=true" >> "$GITHUB_OUTPUT"
+          fi
+          git checkout --quiet -- rpms/ && git clean -fdq -- rpms/
+
+      # An installation token for the App, minted here (an RS256 JWT signed
+      # with the App's key, exchanged for a token scoped to this repository's
+      # contents) rather than with another third-party action. Revoked in the
+      # last step.
+      - name: Get the App's token
+        id: token
+        if: steps.changed.outputs.push == 'true'
+        env:
+          CLIENT_ID: ${{ vars.RPM_LOCK_APP_CLIENT_ID }}
+          PRIVATE_KEY: ${{ secrets.RPM_LOCK_APP_PRIVATE_KEY }}
+        run: |
+          if [[ -z "${CLIENT_ID}" || -z "${PRIVATE_KEY}" ]]; then
+            echo "::error::The rpm-lock environment's RPM_LOCK_APP_CLIENT_ID variable or RPM_LOCK_APP_PRIVATE_KEY secret isn't set; see \"package sources\" in README.md."
+            exit 1
+          fi
+          b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+          key="${RUNNER_TEMP}/app-key.pem"
+          trap 'rm -f "${key}"' EXIT
+          printf '%s\n' "${PRIVATE_KEY}" >"${key}"
+          now="$(date +%s)"
+          header="$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)"
+          payload="$(jq -cn --arg iss "${CLIENT_ID}" --argjson now "${now}" '{iat: ($now - 60), exp: ($now + 540), iss: $iss}' | b64url)"
+          signature="$(printf '%s.%s' "${header}" "${payload}" | openssl dgst -sha256 -sign "${key}" -binary | b64url)"
+          jwt="${header}.${payload}.${signature}"
+          api() { curl -fsS -H "Authorization: Bearer ${jwt}" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "$@"; }
+          installation="$(api "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/installation" | jq -r .id)"
+          token="$(api -X POST "${GITHUB_API_URL}/app/installations/${installation}/access_tokens" \
+            -d "$(jq -cn --arg repo "${GITHUB_REPOSITORY#*/}" '{repositories: [$repo], permissions: {contents: "write"}}')" | jq -r .token)"
+          echo "::add-mask::${token}"
+          echo "token=${token}" >> "$GITHUB_OUTPUT"
+
+      - name: Commit and push
+        if: steps.changed.outputs.push == 'true'
+        working-directory: repo
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+          LOCK_RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          remote="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          read -ra inputs <<<"${LOCK_INPUTS}"
+          for attempt in 1 2 3 4; do
+            git fetch --quiet "${remote}" "refs/heads/${BRANCH}"
+            head="$(git rev-parse FETCH_HEAD)"
+            for commit in $(git rev-list "${START_SHA}..${head}"); do
+              if ! git log -1 --format=%B "${commit}" | grep -q '^RPM-Lock-Run: ' \
+                && ! git diff --quiet "${commit}^" "${commit}" -- "${inputs[@]}"; then
+                echo "::notice::${commit} on ${BRANCH} changes what the lockfiles depend on; the RPM lock run for it writes them."
+                exit 0
+              fi
+            done
+            git checkout --quiet --detach "${head}"
+            cp "${LOCKS}"/*.lock rpms/
+            git add rpms/*.lock
+            if git diff --cached --quiet; then
+              echo "The lockfiles are up to date."
+              exit 0
+            fi
+            git diff --cached --stat
+            git commit --quiet -m "Update the RPM lockfiles" \
+              -m "Written by the RPM lock workflow: ${LOCK_RUN_URL}" \
+              -m "RPM-Lock-Run: ${LOCK_RUN_ID}"
+            if git push --quiet "${remote}" "HEAD:refs/heads/${BRANCH}"; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          exit 1
+
+      - name: Revoke the App's token
+        if: always() && steps.token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          curl -fsS -X DELETE -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json" \
+            "${GITHUB_API_URL}/installation/token" || true
