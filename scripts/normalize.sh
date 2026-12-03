@@ -9,10 +9,11 @@
 # builds, and the random seed would be shared by every clone. This removes
 # them, sets the RPM database's install times to <epoch>, then sets every
 # timestamp later than <epoch> (the newest package's build time) to <epoch>,
-# so that files the install generated carry the same times in every build. Files from packages keep their own times, which
-# are all earlier.
+# so that files the install generated carry the same times in every build.
+# Files from packages keep their own times, which are all earlier.
 #
-# Finally it trims each filesystem, so freed blocks read as zeros.
+# Freed blocks needn't be trimmed here: scripts/repack-xfs.sh, which runs
+# next, recreates each filesystem, and mkfs.xfs discards the whole device.
 
 set -euo pipefail
 
@@ -111,7 +112,6 @@ normalize_fs() {
   done
   # -h: a symlink's own time, not its target's.
   find "${mnt}" -xdev -newermt "@${epoch}" -exec touch -h -d "@${epoch}" {} +
-  fstrim "${mnt}"
   umount "${mnt}"
 }
 
