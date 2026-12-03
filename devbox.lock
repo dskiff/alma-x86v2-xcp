@@ -81,83 +81,69 @@
         }
       }
     },
-    "qemu@10.2.2": {
-      "last_modified": "2026-06-01T17:55:45Z",
-      "resolved": "github:NixOS/nixpkgs/4df1b885d76a54e1aa1a318f8d16fd6005b6401f#qemu",
+    "qemu@11.1.2": {
+      "last_modified": "2026-12-01T01:59:09Z",
+      "resolved": "github:NixOS/nixpkgs/478c8314389ef60a6286b825d8ab363ab62f73bd#qemu",
       "source": "devbox-search",
-      "version": "10.2.2",
+      "version": "11.1.2",
       "systems": {
         "aarch64-darwin": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/0kz6z4c3bxffxmwjkld9hkav3mfgnhfn-qemu-10.2.2",
+              "path": "/nix/store/bijq2frz71qpjrblgn3as74sfmff8ccb-qemu-11.1.2",
               "default": true
             },
             {
               "name": "doc",
-              "path": "/nix/store/br9wdcjxc2gchcm7sscaim1lkhbhaalw-qemu-10.2.2-doc"
+              "path": "/nix/store/xmxlj027d124y7l5qldzqr9wv6248ymq-qemu-11.1.2-doc"
             }
           ],
-          "store_path": "/nix/store/0kz6z4c3bxffxmwjkld9hkav3mfgnhfn-qemu-10.2.2"
+          "store_path": "/nix/store/bijq2frz71qpjrblgn3as74sfmff8ccb-qemu-11.1.2"
         },
         "aarch64-linux": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/iklkd0m9ygll57yh0cxkv72dnhqcaj33-qemu-10.2.2",
+              "path": "/nix/store/c9d2nmad7w7r5kl2r8vpg94klqg9gz71-qemu-11.1.2",
               "default": true
             },
             {
               "name": "debug",
-              "path": "/nix/store/chxj9667q3zp17j5lqxlcyj8a3w7np6i-qemu-10.2.2-debug"
+              "path": "/nix/store/s2gnzx5p2j7hh6qqvxqn7w6xxqhxcshw-qemu-11.1.2-debug"
             },
             {
               "name": "doc",
-              "path": "/nix/store/yynndqywfms3q4rympn1k0ca0g9d254s-qemu-10.2.2-doc"
+              "path": "/nix/store/gwzgxxv3v3zz0l2vbh2ncd5ab5cnrv8s-qemu-11.1.2-doc"
             },
             {
               "name": "ga",
-              "path": "/nix/store/wg7jzbf8f1m1iwp2srn6x7a7s1h0xwpw-qemu-10.2.2-ga"
+              "path": "/nix/store/d3srryi832p7876ayzyi3q0sqcjhbpw0-qemu-11.1.2-ga"
             }
           ],
-          "store_path": "/nix/store/iklkd0m9ygll57yh0cxkv72dnhqcaj33-qemu-10.2.2"
-        },
-        "x86_64-darwin": {
-          "outputs": [
-            {
-              "name": "out",
-              "path": "/nix/store/8gd6lk43fhr6vk8xhvdqdjbryl9b6qsg-qemu-10.2.2",
-              "default": true
-            },
-            {
-              "name": "doc",
-              "path": "/nix/store/ywx4r2zq51i66dylpdvqf7djxn18j6h4-qemu-10.2.2-doc"
-            }
-          ],
-          "store_path": "/nix/store/8gd6lk43fhr6vk8xhvdqdjbryl9b6qsg-qemu-10.2.2"
+          "store_path": "/nix/store/c9d2nmad7w7r5kl2r8vpg94klqg9gz71-qemu-11.1.2"
         },
         "x86_64-linux": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/25pgwccwnb65mpa4p6vjmwcizx872dv7-qemu-10.2.2",
+              "path": "/nix/store/c1qqfhwjfxrg1cr7cngz02f5a5bz1f7z-qemu-11.1.2",
               "default": true
             },
             {
+              "name": "debug",
+              "path": "/nix/store/g7hfjcyjrcpm0mjl3v9vyp79rsdrd98s-qemu-11.1.2-debug"
+            },
+            {
               "name": "doc",
-              "path": "/nix/store/0wmgp9ps25vspiv3xaqk9jr0nhl9fvlv-qemu-10.2.2-doc"
+              "path": "/nix/store/kbg5lgqpgxhqp9fv20i31pyidg5vhpr0-qemu-11.1.2-doc"
             },
             {
               "name": "ga",
-              "path": "/nix/store/00rj1cd8kq0dwlj3gsypjykrcvwc1hjn-qemu-10.2.2-ga"
-            },
-            {
-              "name": "debug",
-              "path": "/nix/store/ndak8gw9qvc7zs791qnrsjvsg2bkwj99-qemu-10.2.2-debug"
+              "path": "/nix/store/36hl0q324rbwmyz2d11hi2nf4357ga00-qemu-11.1.2-ga"
             }
           ],
-          "store_path": "/nix/store/25pgwccwnb65mpa4p6vjmwcizx872dv7-qemu-10.2.2"
+          "store_path": "/nix/store/c1qqfhwjfxrg1cr7cngz02f5a5bz1f7z-qemu-11.1.2"
         }
       }
     },
