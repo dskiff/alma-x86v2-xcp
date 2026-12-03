@@ -161,41 +161,65 @@
         }
       }
     },
-    "xfsprogs@6.19.0": {
-      "last_modified": "2026-05-01T08:25:23Z",
-      "resolved": "github:NixOS/nixpkgs/4e1953f44195d5168fd1d7a572b8d3234ee171e7#xfsprogs",
+    "xfsprogs@7.2.1": {
+      "last_modified": "2026-12-01T01:59:09Z",
+      "resolved": "github:NixOS/nixpkgs/478c8314389ef60a6286b825d8ab363ab62f73bd#xfsprogs",
       "source": "devbox-search",
-      "version": "6.19.0",
+      "version": "7.2.1",
       "systems": {
         "aarch64-linux": {
           "outputs": [
             {
               "name": "bin",
-              "path": "/nix/store/664ldhrjq1a3mhhwq18x9q4mcc5cph2a-xfsprogs-6.19.0-bin",
+              "path": "/nix/store/gnqvqscnznz3a2ljvbdfr7k3yn62s9z3-xfsprogs-7.2.1-bin",
               "default": true
             },
             {
               "name": "man",
-              "path": "/nix/store/4lhzdsbr2zpkbwk477pij60zdg2njclv-xfsprogs-6.19.0-man",
+              "path": "/nix/store/hhrh0zg37wn9jdarnwj8nr35354a6954-xfsprogs-7.2.1-man",
               "default": true
+            },
+            {
+              "name": "dev",
+              "path": "/nix/store/61nql8fhql0wds53bs2ilgz2dv56arah-xfsprogs-7.2.1-dev"
+            },
+            {
+              "name": "doc",
+              "path": "/nix/store/5j70fag9vi761rvdjy659m5rl9swh4sf-xfsprogs-7.2.1-doc"
+            },
+            {
+              "name": "out",
+              "path": "/nix/store/591y91fxmsaxkqqcbcdkpnczv356pl8s-xfsprogs-7.2.1"
             }
           ],
-          "store_path": "/nix/store/664ldhrjq1a3mhhwq18x9q4mcc5cph2a-xfsprogs-6.19.0-bin"
+          "store_path": "/nix/store/gnqvqscnznz3a2ljvbdfr7k3yn62s9z3-xfsprogs-7.2.1-bin"
         },
         "x86_64-linux": {
           "outputs": [
             {
               "name": "bin",
-              "path": "/nix/store/df4nnsllz56536bif1q7l9zmvkbh5cbc-xfsprogs-6.19.0-bin",
+              "path": "/nix/store/hzd8qksghgy92z3ra52bw7y4pcpach8l-xfsprogs-7.2.1-bin",
               "default": true
             },
             {
               "name": "man",
-              "path": "/nix/store/d09hjdi2j694bxrk97xki5896cqspldw-xfsprogs-6.19.0-man",
+              "path": "/nix/store/2mdpz73pdph8m42z996z0r27cjj20h69-xfsprogs-7.2.1-man",
               "default": true
+            },
+            {
+              "name": "dev",
+              "path": "/nix/store/9l55p0hh8v9590cs8cpf6aa94dgid0hq-xfsprogs-7.2.1-dev"
+            },
+            {
+              "name": "doc",
+              "path": "/nix/store/plqbn22mibb3ps1lbclnr0jj6hl1s672-xfsprogs-7.2.1-doc"
+            },
+            {
+              "name": "out",
+              "path": "/nix/store/5kyxrq65n7wvcds61ipdjhn7lf4s38g4-xfsprogs-7.2.1"
             }
           ],
-          "store_path": "/nix/store/df4nnsllz56536bif1q7l9zmvkbh5cbc-xfsprogs-6.19.0-bin"
+          "store_path": "/nix/store/hzd8qksghgy92z3ra52bw7y4pcpach8l-xfsprogs-7.2.1-bin"
         }
       }
     }
