@@ -70,8 +70,6 @@ jobs:
       # The App's bot, whose signed commits are this workflow's own.
       APP_SLUG: ${{ vars.RPM_LOCK_APP_SLUG }}
       IMAGES: alma9 alma10
-      LOCKS: ${{ runner.temp }}/locks
-      PLAN: ${{ runner.temp }}/plan.sh
     steps:
       - name: Download and check the lockfiles
         id: locks
@@ -85,6 +83,13 @@ jobs:
             echo "::error::Not pushing to a branch named ${BRANCH@Q}"
             exit 1
           fi
+          # Where the lockfiles and the plan script go, for this step and
+          # the later ones (the runner context isn't available in job env).
+          export LOCKS="${RUNNER_TEMP}/locks" PLAN="${RUNNER_TEMP}/plan.sh"
+          {
+            echo "LOCKS=${LOCKS}"
+            echo "PLAN=${PLAN}"
+          } >> "$GITHUB_ENV"
           umask 077
           mkdir "${LOCKS}"
           zips="$(mktemp -d)"
