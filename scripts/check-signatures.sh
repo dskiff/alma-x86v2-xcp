@@ -33,10 +33,13 @@ rpmcopy -q gpg-pubkey --qf '  %{VERSION}-%{RELEASE} %{SUMMARY}\n'
 
 # rpm checks each header's signature against its keys as it reads the header.
 # A bad one is reported on stderr and the package is left out, while rpm still
-# exits 0.
-sigs=$(rpmcopy -qa \
-  --qf '%{NAME} %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH} %{RSAHEADER:pgpsig}\n' \
-  2>"${tmp}/errors")
+# exits 0. (set +x: the trace would go to the errors file too.)
+sigs=$(
+  set +x
+  rpmcopy -qa \
+    --qf '%{NAME} %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH} %{RSAHEADER:pgpsig}\n' \
+    2>"${tmp}/errors"
+)
 if [[ -s "${tmp}/errors" ]]; then
   echo "ERROR: rpm rejected installed packages:" >&2
   cat "${tmp}/errors" >&2
