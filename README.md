@@ -145,6 +145,15 @@ your own, compare its `.vhd`'s SHA-256 with the release's. Where they differ,
 `scripts/image-digest.sh <vhd> <dir>` computes the content digest, and its
 manifests say which paths differ (`scripts/repro/compare.py` diffs two).
 
+Each release also has a `release.json` asset (`scripts/release-json.py`): the
+commit and base release, the commits since the base, and for each image its
+digests, whether it changed since the base, and `runner`, the build runner's
+image version, kernel, CPU and QEMU, xfsprogs, LVM and Packer versions
+(`scripts/repro/runner-info.sh`, also `runner.txt` in the evidence tarball).
+When a rebuild differs, its runner is diffed against the release's. Every full
+release's digests are appended to `ledger.jsonl` on the `image-digests`
+branch, by commit (`scripts/release-ledger.py`).
+
 Limits:
 
 - The bytes depend on the build host's `mkfs.xfs` (xfsprogs 6.18 or later is

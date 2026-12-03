@@ -188,8 +188,10 @@ jobs:
       # ships zstd-compressed. Each image also gets a checksum file (for the
       # .vhd and the .vhd.zst), its content digest (.content-digest, from
       # scripts/image-digest.sh), and a tarball of the rest of its build
-      # directory: the build evidence, the content digest's manifests and the
-      # serial log. Two builds of the same commit have the same VHD bytes,
+      # directory: the build evidence, the content digest's manifests, the
+      # serial log and runner.txt, the runner's tool versions
+      # (scripts/repro/runner-info.sh), which a later rebuild that differs is
+      # compared with. Two builds of the same commit have the same VHD bytes,
       # and so the same content digest.
       #
       # Assets are named <image>-<AlmaLinux version>-<release>, such as
@@ -236,6 +238,8 @@ jobs:
             exit 1
           fi
           printf '%s\n' "${content_digest}" >"${dist}/${name}.content-digest"
+          scripts/repro/runner-info.sh "${build_dir}/runner.txt"
+          cat "${build_dir}/runner.txt"
           tar -C "${build_dir}" --exclude="${build_name}.vhd" --exclude="packer-${IMAGE}" \
             -czf "${dist}/${name}.evidence.tar.gz" .
 
@@ -272,7 +276,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
-      contents: write # write the notes and publish the draft release
+      contents: write # write the notes and release.json, publish the draft release
     env:
       TAG: ${{ needs.draft.outputs.tag }}
       BASE: ${{ needs.plan.outputs.base }}
@@ -282,6 +286,8 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          # With history: release.json lists the commits since the base.
+          fetch-depth: 0
 
       # scripts/release-notes.sh writes the title and notes: why this release
       # happened, the images, and each image's package changes since the
@@ -296,10 +302,11 @@ jobs:
           work="${RUNNER_TEMP}/notes"
           mkdir -p "${work}/current" "${work}/previous"
           gh release download "${TAG}" --dir "${work}/current" \
-            --pattern '*.evidence.tar.gz' --pattern '*.SHA256SUMS'
+            --pattern '*.evidence.tar.gz' --pattern '*.SHA256SUMS' --pattern '*.content-digest'
           args=(-f "tag_name=${TAG}")
           if [[ -n "${BASE}" ]]; then
-            gh release download "${BASE}" --dir "${work}/previous" --pattern '*.evidence.tar.gz'
+            gh release download "${BASE}" --dir "${work}/previous" \
+              --pattern '*.evidence.tar.gz' --pattern '*.SHA256SUMS' --pattern '*.content-digest'
             args+=(-f "previous_tag_name=${BASE}")
           fi
           printf '%s\n' "${REASONS}" >"${work}/reasons.txt"
@@ -307,6 +314,35 @@ jobs:
             --jq .body >"${work}/changes.md"
           scripts/release-notes.sh "${work}"
           cat "${work}/title" "${work}/notes.md"
+
+      # release.json: the release in machine-readable form, for the release
+      # check and the image-digests ledger to read instead of the notes. Each
+      # image's digests, runner and input classes, whether it changed since
+      # the base, and the commits since the base (scripts/release-json.py). Uploaded while the
+      # release is still a draft, so a published release always has it.
+      - name: Write release.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          work="${RUNNER_TEMP}/notes"
+          args=(--tag "${TAG}" --commit "${SHA}" --run-url "${RUN_URL}" --reasons "${work}/reasons.txt")
+          if [[ -n "${BASE}" ]]; then
+            args+=(--base "${BASE}" --base-assets "${work}/previous")
+          fi
+          if [[ "${PRERELEASE}" == true ]]; then
+            args+=(--prerelease)
+          fi
+          # Each image's input classes since the base, once the classifier
+          # (scripts/release-inputs.py, release/inputs.toml) is on main.
+          if [[ -n "${BASE}" && -f scripts/release-inputs.py ]]; then
+            python3 scripts/release-inputs.py classify "${BASE}" "${SHA}" >"${work}/classification.json"
+            args+=(--classification "${work}/classification.json")
+          fi
+          python3 scripts/release-json.py "${args[@]}" "${work}/current" >"${work}/release.json"
+          cat "${work}/release.json"
+          gh release upload "${TAG}" "${work}/release.json" --clobber
 
       # "legacy" lets GitHub pick the latest release by creation date and
       # version, which agree in this scheme. Publishing marks itself latest by
@@ -326,3 +362,36 @@ jobs:
             -F draft=false -f "make_latest=${latest}" \
             -f "name=$(<"${work}/title")" -F "body=@${work}/notes.md" \
             --jq '"Published \(.html_url)"'
+
+  # The image-digests ledger (scripts/release-ledger.py): each published
+  # image's digests against the commit it was built from, appended to
+  # ledger.jsonl on the orphan branch image-digests. Only full releases, which
+  # are built from main: a pre-release's commit may never reach main. The
+  # entries come from the published release.json, so a re-run records the
+  # same thing, and the script skips entries the ledger already has.
+  ledger:
+    name: Record in the ledger
+    needs: [plan, draft, publish]
+    if: needs.plan.outputs.prerelease != 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # append to the image-digests branch
+    env:
+      TAG: ${{ needs.draft.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Append to the ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          work="${RUNNER_TEMP}/ledger"
+          mkdir -p "${work}"
+          gh release download "${TAG}" --dir "${work}" --pattern release.json
+          python3 scripts/release-ledger.py from-release "${work}/release.json" >"${work}/entries.jsonl"
+          cat "${work}/entries.jsonl"
+          python3 scripts/release-ledger.py append "${work}/entries.jsonl"

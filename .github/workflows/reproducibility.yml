@@ -119,17 +119,13 @@ jobs:
 
       # The content digest with its manifests, the build evidence and the
       # files' digests: a few tens of MB, where the image is GBs. The runner's
-      # details go with it, to tell runners apart in a report.
+      # details go with it (scripts/repro/runner-info.sh), to tell runners
+      # apart in a report.
       - name: Snapshot
         run: |
           snapshot="${RUNNER_TEMP}/snapshot"
           scripts/repro/snapshot.sh output/alma_"${IMAGE#alma}"_*/ "${snapshot}"
-          {
-            echo "kernel: $(uname -r)"
-            echo "cpu: $(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1)"
-            echo "cpus: $(nproc)"
-            echo "qemu: $(qemu-system-x86_64 --version | head -1)"
-          } >"${snapshot}/runner.txt"
+          scripts/repro/runner-info.sh "${snapshot}/runner.txt"
           cat "${snapshot}/runner.txt"
           echo "Content digest: $(<"${snapshot}/digest/DIGEST")" | tee -a "$GITHUB_STEP_SUMMARY"
 

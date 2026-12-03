@@ -151,6 +151,16 @@ jobs:
           fi
           tools/scripts/repro/release-snapshot.sh "${sums[0]}" "${evidence[0]}" "${snapshots}/release"
           tools/scripts/repro/snapshot.sh "${builds[0]}" "${snapshots}/rebuild"
+          tools/scripts/repro/runner-info.sh "${snapshots}/rebuild/runner.txt"
+          # Which of the runner's tools moved since the release, when the
+          # release recorded its runner: the first thing to look at when the
+          # rebuild differs.
+          runner_diff="The release didn't record its runner."
+          if [[ -f "${snapshots}/release/runner.txt" ]]; then
+            runner_diff="$(diff "${snapshots}/release/runner.txt" "${snapshots}/rebuild/runner.txt" || true)"
+            runner_diff="${runner_diff:-The runner's details are the same as the release's.}"
+          fi
+          printf 'Runner, release (<) and rebuild (>):\n%s\n' "${runner_diff}"
           status=0
           python3 tools/scripts/repro/compare.py --check "${snapshots}/release" "${snapshots}/rebuild" \
             >"${RUNNER_TEMP}/report.md" || status=$?
@@ -159,6 +169,12 @@ jobs:
             echo "## ${IMAGE}"
             echo
             echo "A is ${TAG} as published, B today's rebuild of it."
+            echo
+            echo "Runner, release (<) and rebuild (>):"
+            echo
+            echo '```'
+            echo "${runner_diff}"
+            echo '```'
             echo
             head -c 900000 "${RUNNER_TEMP}/report.md"
           } >> "$GITHUB_STEP_SUMMARY"
