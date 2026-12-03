@@ -174,8 +174,13 @@ jobs:
             echo "::error::${TAG} doesn't have one .SHA256SUMS and one .evidence.tar.gz for ${IMAGE}"
             exit 1
           fi
+          builds=(src/output/alma_"${IMAGE#alma}"_*/)
+          if [[ ${#builds[@]} -ne 1 ]]; then
+            echo "::error::Expected one ${IMAGE} build directory in src/output, found ${#builds[@]}: $(ls -la src/output 2>&1 | tr '\n' ' ')"
+            exit 1
+          fi
           tools/scripts/repro/release-snapshot.sh "${sums[0]}" "${evidence[0]}" "${snapshots}/release"
-          tools/scripts/repro/snapshot.sh --content-only src/output/alma_"${IMAGE#alma}"_*/ "${snapshots}/rebuild"
+          tools/scripts/repro/snapshot.sh "${builds[0]}" "${snapshots}/rebuild"
           status=0
           python3 tools/scripts/repro/compare.py --check "${snapshots}/release" "${snapshots}/rebuild" \
             >"${RUNNER_TEMP}/report.md" || status=$?
@@ -188,7 +193,8 @@ jobs:
             head -c 900000 "${RUNNER_TEMP}/report.md"
           } >> "$GITHUB_STEP_SUMMARY"
           if (( status != 0 )); then
-            echo "::error::Today's rebuild of ${IMAGE} differs from ${TAG}; the report lists what differs"
+            verdict="$(grep -E -m2 'VHDs are|content digests differ' "${RUNNER_TEMP}/report.md" | tr '\n' ' ')"
+            echo "::error::Today's rebuild of ${IMAGE} differs from ${TAG} (${verdict}); the report lists what differs"
           fi
           exit "${status}"
 
