@@ -3,8 +3,7 @@
 
 Usage: compare.py [--check] <snapshot A> <snapshot B>
 
-The snapshots are scripts/repro/snapshot.sh's output directories, full or
---content-only. The report (Markdown) goes to stdout. With --check, it exits
+The snapshots are scripts/repro/snapshot.sh's output directories. The report (Markdown) goes to stdout. With --check, it exits
 1 when the two builds' VHDs differ, byte for byte or in their content digests
 (scripts/image-digest.sh), and 0 when both match; without, it always exits 0.
 The content digest says which part of the image differs; the VHD's bytes are
@@ -14,13 +13,9 @@ what a release publishes.
 import difflib
 import json
 import os
-import re
-import subprocess
 import sys
-import tempfile
 from collections import Counter
 
-TEXT_LIMIT = 256 * 1024
 # Build output that differs between any two builds, and isn't image content.
 EXPECTED = {
     "build_info.yaml": "the build's time",
@@ -61,27 +56,6 @@ def text_diff(a: str, b: str, name: str, limit: int = DIFF_LINES) -> None:
     print("```")
 
 
-def big_diff(a: str, b: str, name: str, limit: int) -> None:
-    """text_diff for large files, one XML/HTML tag per line, using diff(1)."""
-    with tempfile.TemporaryDirectory() as d:
-        paths = []
-        for side, text in (("A", a), ("B", b)):
-            path = os.path.join(d, side)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(re.sub(r">\s*<", ">\n<", text))
-            paths.append(path)
-        out = subprocess.run(
-            ["diff", "-U1", "--label", f"A/{name}", "--label", f"B/{name}", *paths],
-            stdout=subprocess.PIPE, text=True, errors="replace",
-        ).stdout.splitlines()
-    print("```diff")
-    for line in out[:limit]:
-        print(line[:300])
-    if len(out) > limit:
-        print(f"... {len(out) - limit} more diff lines")
-    print("```")
-
-
 def expected(name: str) -> str:
     if "content-digest/" in name:
         return ""
@@ -99,22 +73,6 @@ def small_files(a_dir: str, b_dir: str, names: list[str]) -> None:
             text_diff(a, b, name)
 
 
-def blocks(a_dir: str, b_dir: str) -> None:
-    names = sorted(set(os.listdir(os.path.join(a_dir, "blocks"))) | set(os.listdir(os.path.join(b_dir, "blocks"))))
-    print("| device | blocks | non-zero (A) | differing | differing MiB | first differing offsets |")
-    print("|---|---|---|---|---|---|")
-    for name in names:
-        a = read(os.path.join(a_dir, "blocks", name)).split()
-        b = read(os.path.join(b_dir, "blocks", name)).split()
-        n = max(len(a), len(b))
-        differing = [i for i in range(n) if (a[i] if i < len(a) else None) != (b[i] if i < len(b) else None)]
-        nonzero = sum(1 for x in a if x != "0")
-        offsets = ", ".join(hex(i * 4096) for i in differing[:6])
-        print(
-            f"| {name} | {n} | {nonzero} | {len(differing)} | {len(differing) * 4096 / 2**20:.1f} | {offsets} |"
-        )
-
-
 def load_manifest(path: str) -> dict:
     result = {}
     try:
@@ -125,20 +83,6 @@ def load_manifest(path: str) -> dict:
     except FileNotFoundError:
         pass
     return result
-
-
-def is_text(path: str) -> bool:
-    try:
-        if os.path.getsize(path) > TEXT_LIMIT:
-            return False
-        with open(path, "rb") as f:
-            data = f.read()
-        if b"\0" in data:
-            return False
-        data.decode("utf-8")
-        return True
-    except (OSError, UnicodeDecodeError):
-        return False
 
 
 def top(path: str, depth: int = 2) -> str:
@@ -190,15 +134,6 @@ def filesystem(a_dir: str, b_dir: str, fs: str) -> None:
             elif k != "size":
                 detail.append(f"{k}: {ea.get(k)!r} vs {eb.get(k)!r}")
         print(f"- `{path}`: {'; '.join(detail)}")
-        if "sha256" in fields:
-            fa = os.path.join(a_dir, "tree", fs, path)
-            fb = os.path.join(b_dir, "tree", fs, path)
-            if not (os.path.exists(fa) and os.path.exists(fb)):
-                print("  (no copy of the filesystems in these snapshots; no diff shown)")
-            elif is_text(fa) and is_text(fb):
-                text_diff(read(fa), read(fb), f"{fs}/{path}", limit=30)
-            else:
-                print("  (binary or large; no diff shown)")
 
     if mtime_only:
         groups = Counter(top(p) for p in mtime_only)
@@ -274,24 +209,10 @@ def main() -> None:
     small_files(os.path.join(a_dir, layout), os.path.join(b_dir, layout),
                 ["partitions.txt", "blkid.txt", "lvm.txt", "raw.sha256"])
 
-    if os.path.isdir(os.path.join(a_dir, "blocks")) and os.path.isdir(os.path.join(b_dir, "blocks")):
-        section("Block-level differences (4 KiB blocks)")
-        blocks(a_dir, b_dir)
-
     section("Build evidence")
     ev_a = os.path.join(a_dir, "evidence")
     names = sorted(os.listdir(ev_a)) if os.path.isdir(ev_a) else []
-    small_files(ev_a, os.path.join(b_dir, "evidence"), [n for n in names if not n.endswith((".xml", ".html"))])
-    for n in names:
-        if n.endswith((".xml", ".html")):
-            a, b = read(os.path.join(ev_a, n)), read(os.path.join(b_dir, "evidence", n))
-            if a == b:
-                print(f"- `{n}`: identical")
-                continue
-            print(f"- `{n}`: **differs**{expected(n)}")
-            # One tag per line, so a diff shows which elements differ. These
-            # files are tens of MB, too large for difflib.
-            big_diff(a, b, n, limit=150)
+    small_files(ev_a, os.path.join(b_dir, "evidence"), names)
 
     section("Filesystems")
 

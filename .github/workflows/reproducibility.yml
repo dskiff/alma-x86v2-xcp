@@ -153,7 +153,7 @@ jobs:
       - name: Snapshot
         run: |
           snapshot="${RUNNER_TEMP}/snapshot"
-          scripts/repro/snapshot.sh --content-only output/alma_"${IMAGE#alma}"_*/ "${snapshot}"
+          scripts/repro/snapshot.sh output/alma_"${IMAGE#alma}"_*/ "${snapshot}"
           {
             echo "kernel: $(uname -r)"
             echo "cpu: $(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1)"
