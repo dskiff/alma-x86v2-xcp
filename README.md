@@ -1,6 +1,8 @@
 # alma-x86v2-xcp
 
-AlmaLinux cloud-init images for XCP-ng on x86_64_v2 hardware. Their intent is to be small, reproducible, and to make an effort to follow best practices.
+AlmaLinux cloud-init images for XCP-ng on x86_64_v2 hardware. 
+
+Their intent is to be small, reproducible, and reasonably secure.
 
 ## should I use this?
 
@@ -31,21 +33,6 @@ This repo is licensed under MIT, though, and the resulting image is licensed und
 PKR_VAR_accelerator=kvm ./build.sh alma9   # on an x86 Linux host with /dev/kvm
 ```
 
-Every CI workflow that builds an image does it through
-`scripts/repro/ci-build.sh`: KVM, every vCPU, 4 GiB, and a watcher that
-copies the installer's console into the job log and stops the build at once
-if the install fails.
-
-Build inside `devbox shell` (or with direnv, through `.envrc`): it gives
-Packer, QEMU and, on Linux, xfsprogs and LVM at the versions `devbox.json`
-pins. CI fetches the very same builds of QEMU, xfsprogs and LVM, the Nix store
-paths `devbox.lock` records (`.github/actions/setup-build/devbox-tools.sh`),
-rather than the runner's Ubuntu packages, so a new version reaches the images
-only through a Renovate PR. It keeps them, and the Nix release that fetches
-them, in the GitHub Actions cache; each path is still checked against
-cache.nixos.org's signature. Packer is HashiCorp's release of the pinned
-version.
-
 Each build writes `output/alma_<major>_<commit>_<timestamp>/`, Follow the
 install with `tail -f output/<build>/serial.log`.
 
@@ -53,8 +40,7 @@ install with `tail -f output/<build>/serial.log`.
 
 The only login is `ansible`, with passwordless sudo. The image gives it no SSH
 keys and no password: install keys on first boot with cloud-init. `ansible` is
-cloud-init's default user, in place of the stock `almalinux` or `cloud-user`,
-so keys from the VM's metadata and top-level `ssh_authorized_keys` go to it:
+cloud-init's default user.
 
 ```yaml
 #cloud-config
@@ -62,15 +48,9 @@ ssh_authorized_keys:
   - ssh-ed25519 AAAA...
 ```
 
-Naming `ansible` in a `users` list works too. But a `users` list replaces the
-default user: unless it includes `default`, keys from metadata or top-level
-`ssh_authorized_keys` go to no one.
-
-SSH takes keys only, and only from members of the `localssh` group, so other
-users you create need `groups: localssh`. They also get the CIS scan's password
-aging, even with no password: about a year after cloud-init creates one, SSH
-logins as it fail with "Password change required but no TTY available".
-`ansible` is exempt. To exempt another user, add to user-data:
+SSH does not allow passwords and is restricted to the `localssh` group. 
+Password aging is enabled, but is disabled for ansible (in part, as it has no password).
+To exempt another user, add to user-data:
 
 ```yaml
 runcmd:
@@ -84,16 +64,15 @@ labelled `cidata`, which is what Xen Orchestra attaches for a VM's cloud config,
 or a ConfigDrive (`config-2`). It doesn't probe cloud metadata services.
 
 The image is hardened with the CIS Server Level 1 profile at build time (the
-scan report ships in the build evidence). The scan uses only the SCAP content of
-the locked `scap-security-guide` package and fetches no remote content. The
-packages its remediations would install are in the kickstarts already, so they
-come from the lockfile too. The profile leaves out one rule,
-`service_systemd-journal-upload_enabled`: journal upload needs a log server,
-which each VM's own configuration has to name (`scripts/cis-scan.sh`). `oscap_results.txt` lists each rule's result, and a
-rule that ends in `error` fails the build. The scanner and the SCAP content
-are removed once the scan is done (`scripts/remove-scan-tools.sh`), so the
-image doesn't ship them: to scan a VM again, install `openscap-scanner` and
-`scap-security-guide` on it. Security updates install
+scan report ships in the build evidence). Their are minor modifications to the
+profile and the resulting image is NOT CIS SL 1, as we also do not apply any
+manual actions. We just run autofixes via openscap. 
+
+We don't ship openscap (`scripts/remove-scan-tools.sh`). 
+`oscap_results.txt` lists each rule's result, and a
+rule that ends in `error` should fail the build. 
+
+Security updates install
 automatically through `dnf-automatic`, without rebooting. The image ships
 without an AIDE database: run `aide --init` on each VM once it is configured.
 
@@ -101,12 +80,13 @@ Logs go to the systemd journal only, kept on disk in `/var/log/journal`: the
 CIS profile configures journald, and the image has no rsyslog, so there's no
 `/var/log/messages`. Read them with `journalctl`.
 
-The image writes nothing to a serial port: the kernel's only console is
+The output kernel's only console is
 `tty0`, GRUB uses the VGA console, and no login prompt runs on `ttyS0`. On
-XCP-ng a serial console delays boot by seconds per vCPU. The build fails if a
+XCP-ng, there have been issues with serial consoles significantly slowing boot. 
+The build fails if a
 serial console ends up in the image, and the boot test fails if a clone
 writes to one. The build VM itself does use a serial console, for
-`serial.log`: `scripts/seal.sh` removes it as the last step.
+`serial.log` for debugging. `scripts/seal.sh` removes it.
 
 ## package sources
 
