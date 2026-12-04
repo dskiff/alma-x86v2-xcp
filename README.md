@@ -138,6 +138,14 @@ lock skips its builds only if the head's lockfiles are byte for byte the
 named lock run's, for the same inputs; a lock that covered only some images
 builds again, so the failed image shows on the PR.
 
+Each lockfile ends with a seal: the SHA-256 of the rest of the file, written
+by `scripts/rpm-lock.py lock`. Renovate's bump changes only the repository
+revisions, so it breaks the seal, and the lockfile is stale until RPM lock
+rewrites it. The Reproducibility check fails a head with a stale lockfile at
+once, without building (`scripts/rpm-lock.py sealed`): RPM lock's commit is
+about to replace it, and the builds run in full on that commit. A locked
+build refuses a stale lockfile too.
+
 Setting the App up, once, in this order (the environment must exist, limited
 to `main`, before the workflow that names it is merged: a job naming a
 missing environment creates it, unrestricted):
