@@ -31,6 +31,15 @@ on:
         description: 'JSON: each image''s .vhd SHA-256, as the Release check built it'
         required: true
         type: string
+    # The release environment's secret. A called workflow's job sees an
+    # environment secret only if the caller passes it, even though the job
+    # sets environment: release; unpassed, it is empty. Passing it by name
+    # works though it exists only in the environment, and only the jobs here
+    # that set environment: release (which main alone may use) get its value.
+    secrets:
+      RELEASE_APP_PRIVATE_KEY:
+        description: The release App's private key (the release environment's secret)
+        required: true
 
 permissions: {}
 
