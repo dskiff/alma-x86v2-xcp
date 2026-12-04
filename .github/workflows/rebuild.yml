@@ -4,9 +4,8 @@ name: Rebuild release
 # is byte for byte the one the release published. The Reproducibility
 # workflow builds two copies side by side, at the same moment; this one
 # rebuilds days or weeks later, so it also catches anything that depends on
-# the date, on the runner image (its kernel and CPU, and for releases from
-# before devbox.json pinned them, Ubuntu's QEMU, xfsprogs and LVM) as it has
-# since been updated, or on upstream still serving the locked packages.
+# the date, on the runner image (its kernel and CPU) as it has since been
+# updated, or on upstream still serving the locked packages.
 #
 # Daily, against the latest full release, through the Release check
 # workflow, as its drift check: a release that no longer rebuilds to its bytes
@@ -14,15 +13,19 @@ name: Rebuild release
 # it. It reads each image's snapshots (rebuild-<image>/release/ and
 # rebuild/) and judges them itself, so it calls this with report-only: a
 # rebuild that differs is evidence there, not a failure. By hand, against
-# any release, it fails when the rebuild differs.
+# any release from v0.20261204.1 on, it fails when the rebuild differs.
 # The release's own assets are the reference: its .SHA256SUMS (the .vhd's
 # digest) and .evidence.tar.gz (the content digest and its manifests), so
 # scripts/repro/compare.py can say which paths differ when the bytes do.
 #
 # The release is built from its tag, but the comparison scripts come from
-# this workflow's commit, so releases that predate them can still be
-# compared. v0.20261124.0 and earlier predate byte-identical VHDs
-# (scripts/repack-xfs.sh) and have no content digest: they don't reproduce.
+# this workflow's commit.
+#
+# Only v0.20261204.1 and later are supported: it's the first release built
+# with sealed RPM lockfiles and today's build tooling, and the setup-build
+# action (from this workflow's commit) no longer handles older trees. Older
+# releases aren't expected to reproduce, so an older tag fails in the first
+# job, before any build.
 
 on:
   workflow_dispatch:
@@ -36,10 +39,6 @@ on:
       tag:
         description: Release tag to rebuild
         required: true
-        type: string
-      images:
-        description: JSON list of the images to rebuild (default every image)
-        required: false
         type: string
       report-only:
         description: Don't fail when a rebuild differs from the release; the caller judges the snapshots
@@ -86,11 +85,19 @@ jobs:
           if [[ -z "${TAG}" ]]; then
             TAG="$(gh api "repos/${GH_REPO}/releases/latest" --jq .tag_name)"
           fi
-          # Pre-releases are tagged pre/v0.YYYYMMDD.N-pre.M (the earliest
-          # without pre/).
-          if [[ ! "${TAG}" =~ ^v0\.[1-9][0-9]{7}\.(0|[1-9][0-9]*)(-pre\.(0|[1-9][0-9]*))?$ \
-            && ! "${TAG}" =~ ^pre/v0\.[1-9][0-9]{7}\.(0|[1-9][0-9]*)-pre\.(0|[1-9][0-9]*)$ ]]; then
+          # Full releases are tagged v0.YYYYMMDD.N, pre-releases
+          # pre/v0.YYYYMMDD.N-pre.M.
+          if [[ ! "${TAG}" =~ ^v0\.([1-9][0-9]{7})\.(0|[1-9][0-9]*)$ \
+            && ! "${TAG}" =~ ^pre/v0\.([1-9][0-9]{7})\.(0|[1-9][0-9]*)-pre\.(0|[1-9][0-9]*)$ ]]; then
             echo "::error::'${TAG}' isn't a release tag (v0.YYYYMMDD.N, or pre/v0.YYYYMMDD.N-pre.M)"
+            exit 1
+          fi
+          # BASH_REMATCH is the pattern that matched. See the top of this file
+          # for why older releases can't be rebuilt.
+          date="${BASH_REMATCH[1]}"
+          n="${BASH_REMATCH[2]}"
+          if (( date < 20261204 || (date == 20261204 && n < 1) )); then
+            echo "::error::Rebuild supports v0.20261204.1 and later; ${TAG} is older (see the top of rebuild.yml)"
             exit 1
           fi
           gh release view "${TAG}" --json isDraft --jq 'if .isDraft then error("draft") else empty end'
@@ -109,8 +116,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every image, unless the release check names the ones it needs.
-        image: ${{ fromJSON(inputs.images || '["alma9", "alma10"]') }}
+        image: [alma9, alma10]
     env:
       IMAGE: ${{ matrix.image }}
       TAG: ${{ needs.release.outputs.tag }}
@@ -133,7 +139,7 @@ jobs:
 
       # The Packer version and plugins come from the release's own
       # devbox.json and templates, and so do QEMU, xfsprogs and LVM
-      # (devbox.lock) once the release pins them.
+      # (devbox.lock).
       - name: Set up the build
         uses: $/.github/actions/setup-build
         with:
@@ -151,19 +157,14 @@ jobs:
           ls -l "${assets}"
 
       # As release.yml builds it, release variable included (it goes only into
-      # the build evidence's build_info.yaml).
+      # the build evidence's build_info.yaml): the release's tree, with this
+      # commit's build step.
       - name: Build
-        working-directory: src
+        id: build
         env:
-          PKR_VAR_accelerator: kvm
-          PKR_VAR_memory: "4096"
           PKR_VAR_release: ${{ env.VERSION }}
           FINALIZE_REQUIRE_NORMALIZE: "1"
-        run: |
-          ../tools/scripts/repro/watch-install.sh "${IMAGE}" &
-          watcher=$!
-          trap 'pkill -P "${watcher}" || true; kill "${watcher}" 2>/dev/null || true' EXIT
-          PKR_VAR_cpus="$(nproc)" ./build.sh "${IMAGE}"
+        run: tools/scripts/repro/ci-build.sh "${IMAGE}" --src src
 
       # The whole report goes to the log; the step summary gets as much as fits
       # in its 1 MiB. Fails when the VHD or its content digest differs from
@@ -171,6 +172,7 @@ jobs:
       - name: Compare with the release
         env:
           REPORT_ONLY: ${{ inputs.report-only }}
+          BUILD_DIR: ${{ steps.build.outputs.dir }}
         run: |
           snapshots="${RUNNER_TEMP}/snapshots"
           shopt -s nullglob
@@ -180,22 +182,12 @@ jobs:
             echo "::error::${TAG} doesn't have one .SHA256SUMS and one .evidence.tar.gz for ${IMAGE}"
             exit 1
           fi
-          builds=(src/output/alma_"${IMAGE#alma}"_*/)
-          if [[ ${#builds[@]} -ne 1 ]]; then
-            echo "::error::Expected one ${IMAGE} build directory in src/output, found ${#builds[@]}: $(ls -la src/output 2>&1 | tr '\n' ' ')"
-            exit 1
-          fi
           tools/scripts/repro/release-snapshot.sh "${sums[0]}" "${evidence[0]}" "${snapshots}/release"
-          tools/scripts/repro/snapshot.sh "${builds[0]}" "${snapshots}/rebuild"
-          tools/scripts/repro/runner-info.sh "${snapshots}/rebuild/runner.txt"
-          # Which of the runner's tools moved since the release, when the
-          # release recorded its runner: the first thing to look at when the
-          # rebuild differs.
-          runner_diff="The release didn't record its runner."
-          if [[ -f "${snapshots}/release/runner.txt" ]]; then
-            runner_diff="$(diff "${snapshots}/release/runner.txt" "${snapshots}/rebuild/runner.txt" || true)"
-            runner_diff="${runner_diff:-The runner's details are the same as the release's.}"
-          fi
+          tools/scripts/repro/snapshot.sh "${BUILD_DIR}" "${snapshots}/rebuild"
+          # Which of the runner's tools moved since the release: the first
+          # thing to look at when the rebuild differs.
+          runner_diff="$(diff "${snapshots}/release/runner.txt" "${snapshots}/rebuild/runner.txt" || true)"
+          runner_diff="${runner_diff:-The runner's details are the same as the release's.}"
           printf 'Runner, release (<) and rebuild (>):\n%s\n' "${runner_diff}"
           status=0
           python3 tools/scripts/repro/compare.py --check "${snapshots}/release" "${snapshots}/rebuild" \
