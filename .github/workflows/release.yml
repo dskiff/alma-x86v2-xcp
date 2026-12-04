@@ -238,26 +238,15 @@ jobs:
         with:
           image: ${{ matrix.image }}
 
-      # KVM instead of the templates' default TCG, which dev machines need.
-      # The guest still sees an Ivy Bridge CPU. The VM gets every vCPU the
-      # runner has, but only 4 GiB: that is enough for the text-mode install
-      # and leaves the host room for QEMU.
-      #
-      # A failed build deletes its directory, serial.log included, so
-      # watch-install.sh copies the guest's console into the job log as it's
-      # written, and stops the build at once if the install fails.
+      # scripts/repro/ci-build.sh: KVM, the VM's size, and the install
+      # watcher, as every CI build has them.
       - name: Build
+        id: build
         env:
-          PKR_VAR_accelerator: kvm
-          PKR_VAR_memory: "4096"
           PKR_VAR_release: ${{ env.VERSION }}
           # scripts/finalize.sh: fail rather than ship a VHD it couldn't normalize.
           FINALIZE_REQUIRE_NORMALIZE: "1"
-        run: |
-          scripts/repro/watch-install.sh "${IMAGE}" &
-          watcher=$!
-          trap 'pkill -P "${watcher}" || true; kill "${watcher}" 2>/dev/null || true' EXIT
-          PKR_VAR_cpus="$(nproc)" ./build.sh "${IMAGE}"
+        run: scripts/repro/ci-build.sh "${IMAGE}"
 
       # A release called by the Release check publishes what the check
       # judged: the same commit, built again, has to give the same .vhd.
@@ -267,9 +256,10 @@ jobs:
         if: inputs.expect
         env:
           EXPECT: ${{ inputs.expect }}
+          BUILD_DIR: ${{ steps.build.outputs.dir }}
         run: |
           expected="$(jq -r --arg image "${IMAGE}" '.[$image] // empty' <<<"${EXPECT}")"
-          read -r built _ < <(cat output/"alma_${IMAGE#alma}"_*/SHA256SUMS)
+          read -r built _ <"${BUILD_DIR}/SHA256SUMS"
           if [[ ! "${expected}" =~ ^[0-9a-f]{64}$ ]]; then
             echo "::error::The Release check gave no .vhd SHA-256 for ${IMAGE}"
             exit 1
@@ -282,8 +272,10 @@ jobs:
 
       # Boot the VHD about to be published, as a clone would first boot.
       - name: Boot test
+        env:
+          BUILD_DIR: ${{ steps.build.outputs.dir }}
         run: |
-          vhds=(output/"alma_${IMAGE#alma}"_*/*.vhd)
+          vhds=("${BUILD_DIR}"/*.vhd)
           scripts/boot-test.sh "${vhds[0]}"
 
       # Release assets must be under 2 GiB, which the raw VHD may not be, so it
@@ -304,14 +296,10 @@ jobs:
       # older than its packages.
       - name: Package
         id: package
+        env:
+          BUILD_DIR: ${{ steps.build.outputs.dir }}
         run: |
-          shopt -s nullglob
-          dirs=(output/"alma_${IMAGE#alma}"_*/)
-          if [[ ${#dirs[@]} -ne 1 ]]; then
-            echo "::error::Expected one build directory for ${IMAGE}, found ${#dirs[@]}"
-            exit 1
-          fi
-          build_dir="${dirs[0]%/}"
+          build_dir="${BUILD_DIR}"
           build_name="${build_dir##*/}"
 
           installed="$(sed -nE 's/^VERSION_ID="?([0-9]+\.[0-9]+)"?$/\1/p' "${build_dir}/build-evidence/os-release")"

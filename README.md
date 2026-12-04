@@ -31,6 +31,11 @@ This repo is licensed under MIT, though, and the resulting image is licensed und
 PKR_VAR_accelerator=kvm ./build.sh alma9   # on an x86 Linux host with /dev/kvm
 ```
 
+Every CI workflow that builds an image does it through
+`scripts/repro/ci-build.sh`: KVM, every vCPU, 4 GiB, and a watcher that
+copies the installer's console into the job log and stops the build at once
+if the install fails.
+
 Build inside `devbox shell` (or with direnv, through `.envrc`): it gives
 Packer, QEMU and, on Linux, xfsprogs and LVM at the versions `devbox.json`
 pins. CI fetches the very same builds of QEMU, xfsprogs and LVM, the Nix store
@@ -124,9 +129,12 @@ new lockfile, on the lock commit, so a lockfile that doesn't build fails
 there. Merging that PR is what moves the images to newer packages. The
 workflow also runs on a PR that changes what a build installs (the templates,
 the kickstarts or the CIS scan), so a new package lands in the lockfile with
-the change that needs it. Every locked build checks that it installed exactly
-its lockfile's packages, whatever installed them (`scripts/rpm-lock.py check`
-on both lists, run by `scripts/finalize.sh`).
+the change that needs it. That list of inputs is written three times (the
+workflow's path filter, its guard job, and the push workflow below), and
+`scripts/tests/test_lock_inputs.py` fails if the copies differ. Every locked
+build checks that it installed exactly its lockfile's packages, whatever
+installed them (`scripts/rpm-lock.py check` on both lists, run by
+`scripts/finalize.sh`).
 
 The lockfile commit is made by a second workflow,
 `.github/workflows/rpm-lock-push.yml`, as a GitHub App rather than with the
