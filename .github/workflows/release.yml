@@ -71,7 +71,6 @@ jobs:
       contents: read # check out the repo and list its releases
     outputs:
       release: ${{ steps.plan.outputs.release }}
-      prerelease: ${{ steps.plan.outputs.prerelease }}
       date: ${{ steps.plan.outputs.date }}
       base: ${{ steps.plan.outputs.base }}
       reasons: ${{ steps.plan.outputs.reasons }}
@@ -165,7 +164,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG_TOKEN: ${{ steps.token.outputs.token }}
           DATE: ${{ needs.plan.outputs.date }}
-          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+          PRERELEASE: "false"
           SHA: ${{ github.sha }}
           BASE: ${{ needs.plan.outputs.base }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -201,7 +200,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG_TOKEN: ${{ github.token }}
           DATE: ${{ needs.plan.outputs.date }}
-          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+          PRERELEASE: "true"
           SHA: ${{ github.sha }}
           BASE: ${{ needs.plan.outputs.base }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -372,7 +371,8 @@ jobs:
     env:
       TAG: ${{ needs.draft.outputs.tag || needs.pre-draft.outputs.tag }}
       BASE: ${{ needs.plan.outputs.base }}
-      PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+      # The plan makes a pre-release exactly when the run isn't on main.
+      PRERELEASE: ${{ github.ref != 'refs/heads/main' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -426,9 +426,9 @@ jobs:
           if [[ "${PRERELEASE}" == true ]]; then
             args+=(--prerelease)
           fi
-          # Each image's input classes since the base, once the classifier
-          # (scripts/release-inputs.py, release/inputs.toml) is on main.
-          if [[ -n "${BASE}" && -f scripts/release-inputs.py ]]; then
+          # Each image's input classes since the base (scripts/release-inputs.py,
+          # release/inputs.toml).
+          if [[ -n "${BASE}" ]]; then
             python3 scripts/release-inputs.py classify "${BASE}" "${SHA}" >"${work}/classification.json"
             args+=(--classification "${work}/classification.json")
           fi
@@ -457,14 +457,15 @@ jobs:
 
   # The image-digests ledger (scripts/release-ledger.py): each published
   # image's digests against the commit it was built from, appended to
-  # ledger.jsonl on the orphan branch image-digests. Only full releases, which
-  # are built from main: a pre-release's commit may never reach main. The
-  # entries come from the published release.json, so a re-run records the
-  # same thing, and the script skips entries the ledger already has.
+  # ledger.jsonl on the orphan branch image-digests. Only full releases,
+  # which are built from main (the draft job, not pre-draft): a pre-release's
+  # commit may never reach main. The entries come from the published
+  # release.json, so a re-run records the same thing, and the script skips
+  # entries the ledger already has.
   ledger:
     name: Record in the ledger
-    needs: [plan, draft, publish]
-    if: ${{ !cancelled() && needs.plan.outputs.prerelease != 'true' && needs.draft.result == 'success' && needs.publish.result == 'success' }}
+    needs: [draft, publish]
+    if: ${{ !cancelled() && needs.draft.result == 'success' && needs.publish.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     environment:

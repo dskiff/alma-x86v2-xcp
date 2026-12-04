@@ -6,10 +6,12 @@ Run: python3 -m unittest discover -s scripts/tests
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -416,7 +418,6 @@ class HelpersTest(unittest.TestCase):
         self.assertIn("name: Rebuild ${{ matrix.image }}\n", rebuild)
 
     def test_runner_diff(self):
-        self.assertIsNone(rc.runner_diff(None, RUNNER))
         self.assertEqual(rc.runner_diff(RUNNER, dict(RUNNER)), {"tools": [], "host": []})
         d = rc.runner_diff(RUNNER, dict(RUNNER, kernel="7", qemu="11"))
         self.assertEqual(d["tools"], [("qemu", "missing", "11")])
@@ -434,7 +435,6 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual({k: e["vhd_sha256"] for k, e in rc.first_builds(ledger, "alma9").items()}, {SHA1: A})
 
     def test_disk_tools_moved(self):
-        self.assertIsNone(rc.disk_tools_moved(None, RUNNER))
         a = dict(RUNNER, **nix("10.2"), packer="1.14", deb_qemu_utils="1")
         b = dict(RUNNER, **nix("11.0"), packer="1.15", deb_qemu_utils="2", image_version="x")
         self.assertEqual(rc.disk_tools_moved(a, b), [])
@@ -449,8 +449,11 @@ class HelpersTest(unittest.TestCase):
             self.assertEqual(rc.read_release_rebuild(d, "alma9", build(A, B))["verdict"], "failed")
             snap = d / "rebuild-alma9" / "rebuild"
             (snap / "digest").mkdir(parents=True)
+            (snap / "evidence").mkdir()
             (snap / "files.sha256").write_text(f"{A}  ./x.vhd\n")
             (snap / "digest" / "DIGEST").write_text(C + "\n")
+            (snap / "runner.txt").write_text("image_os: ubuntu26\n")
+            (snap / "evidence" / "os-release").write_text('VERSION_ID="9.9"\n')
             # The same bytes with another content digest is a match: the digest changed, not the image.
             self.assertEqual(rc.read_release_rebuild(d, "alma9", build(A, B))["verdict"], "match")
             self.assertEqual(rc.read_release_rebuild(d, "alma9", build(E, B))["verdict"], "differ")
@@ -458,7 +461,10 @@ class HelpersTest(unittest.TestCase):
     def test_read_release_rebuild_reports_differences(self):
         def snapshot(path: Path, vhd: str, entries: list[dict], layout: str) -> None:
             (path / "digest" / "manifest").mkdir(parents=True)
+            (path / "evidence").mkdir()
             (path / "files.sha256").write_text(f"{vhd}  ./x.vhd\n")
+            (path / "runner.txt").write_text("image_os: ubuntu26\n")
+            (path / "evidence" / "os-release").write_text('VERSION_ID="9.9"\n')
             (path / "digest" / "DIGEST").write_text(f"{vhd[:8]}\n")
             manifest = "".join(json.dumps(e) + "\n" for e in entries)
             (path / "digest" / "manifest" / "root").write_text(manifest)
@@ -614,9 +620,17 @@ class CliTest(unittest.TestCase):
             stem = f"{image}-9.9-{TAG}"
             (self.base / f"{stem}.SHA256SUMS").write_text(f"{vhd}  {stem}.vhd\n{E}  {stem}.vhd.zst\n")
             (self.base / f"{stem}.content-digest").write_text(content + "\n")
+            runner = b"image_os: ubuntu26\nmkfs_xfs: 6.18\n"
+            with tarfile.open(self.base / f"{stem}.evidence.tar.gz", "w:gz") as tar:
+                info = tarfile.TarInfo("./runner.txt")
+                info.size = len(runner)
+                tar.addfile(info, io.BytesIO(runner))
         self.snapshots = self.dir / "snapshots"
         self.ledger = self.dir / "ledger.jsonl"
         self.ledger.write_text("")
+        self.failures = self.dir / "failures.json"
+        self.failures.write_text("[]")
+        self.summary = self.dir / "summary.md"
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -637,6 +651,8 @@ class CliTest(unittest.TestCase):
             vhd_sha256=vhd,
             content_digest=content,
             source="check",
+            almalinux="9.9",
+            run_url="https://github.com/owner/repo/actions/runs/1",
             runner={"image_os": "ubuntu26", "mkfs_xfs": "6.18"},
         )
         with self.ledger.open("a") as f:
@@ -652,14 +668,17 @@ class CliTest(unittest.TestCase):
             raise AssertionError(p.stderr)
         return json.loads(p.stdout)
 
-    def decide(self, head: str, *extra: str, ok: bool = True):
-        commits = self.dir / "commits.json"
-        commits.write_text(json.dumps(self.run_script("commits", "--no-github", self.base_commit, head)))
+    def decide(self, head: str, *extra: str, ok: bool = True, commits: list | None = None):
+        path = self.dir / "commits.json"
+        if commits is None:
+            commits = self.run_script("commits", "--no-github", self.base_commit, head)
+        path.write_text(json.dumps(commits))
         return self.run_script(
             "decide",
             *("--base-dir", str(self.base), "--base-tag", TAG, "--base-commit", self.base_commit),
-            *("--head", head, "--commits", str(commits), "--snapshots", str(self.snapshots)),
-            *("--ledger", str(self.ledger)),
+            *("--head", head, "--commits", str(path), "--snapshots", str(self.snapshots)),
+            *("--ledger", str(self.ledger), "--failures", str(self.failures)),
+            *("--run-url", "https://github.com/owner/repo/actions/runs/2", "--summary", str(self.summary)),
             *extra,
             ok=ok,
         )
@@ -721,10 +740,9 @@ class CliTest(unittest.TestCase):
     def test_broken_build(self):
         head = self.repo.edit("rpms/alma9.lock", "bash-5.1.rpm", "bash-5.2.rpm")
         self.snapshot(self.snapshots / "check-alma9", F, F)
-        failures = self.dir / "failures.json"
         broken = {"job": "Build alma10", "kind": "build", "image": "alma10", "step": "Build", "cause": None, "url": "u"}
-        failures.write_text(json.dumps([broken]))
-        out = self.decide(head, "--failures", str(failures))
+        self.failures.write_text(json.dumps([broken]))
+        out = self.decide(head)
         self.assertEqual([i["verdict"] for i in out["images"]], ["release", "broken"])
         self.assertEqual((out["outcome"], out["clear"]), ("broken", []))
 
@@ -739,16 +757,27 @@ class CliTest(unittest.TestCase):
         head = self.repo.commit({"README.md": "new\n"})
         self.snapshot(self.snapshots / "check-alma9", A, B)
         self.snapshot(self.snapshots / "check-alma10", C, D)
-        commits = self.dir / "commits.json"
-        commits.write_text("[]")
-        p = self.run_script(
-            "decide",
-            *("--base-dir", str(self.base), "--base-tag", TAG, "--base-commit", self.base_commit),
-            *("--head", head, "--commits", str(commits), "--snapshots", str(self.snapshots)),
-            ok=False,
-        )
+        p = self.decide(head, commits=[], ok=False)
         self.assertEqual(p.returncode, 2)
         self.assertIn("don't end at", p.stderr)
+
+    def test_release_without_evidence_is_the_checks_error(self):
+        head = self.repo.commit({"README.md": "new\n"})
+        self.snapshot(self.snapshots / "check-alma9", A, B)
+        self.snapshot(self.snapshots / "check-alma10", C, D)
+        (self.base / f"alma10-9.9-{TAG}.evidence.tar.gz").unlink()
+        p = self.decide(head, ok=False)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("has no evidence asset for alma10", p.stderr)
+
+    def test_snapshot_without_runner_is_the_checks_error(self):
+        head = self.repo.commit({"README.md": "new\n"})
+        self.snapshot(self.snapshots / "check-alma9", A, B)
+        self.snapshot(self.snapshots / "check-alma10", C, D)
+        (self.snapshots / "check-alma10" / "runner.txt").unlink()
+        p = self.decide(head, ok=False)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("has no runner.txt", p.stderr)
 
     def test_bad_ledger_is_a_warning(self):
         head = self.repo.edit("rpms/alma9.lock", "bash-5.1.rpm", "bash-5.2.rpm")

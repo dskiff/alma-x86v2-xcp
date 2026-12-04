@@ -48,7 +48,12 @@ def entry(**changes: object) -> dict[str, object]:
 class Validate(unittest.TestCase):
     def test_valid(self):
         self.assertIsNone(rl.validate(entry()))
-        self.assertIsNone(rl.validate(entry(source="check", tag=None, runner=None, almalinux=None)))
+        self.assertIsNone(rl.validate(entry(source="check", tag=None)))
+
+    def test_required(self):
+        for key in ("run_url", "almalinux", "runner"):
+            with self.subTest(key=key):
+                self.assertIsNotNone(rl.validate(entry(**{key: None})))
 
     def test_release_needs_a_full_release_tag(self):
         for tag in (None, "pre/v0.20261203.0-pre.1", "v0.20261203.0-pre.1", "v0.20261203.01", "v1.0.0"):
@@ -62,7 +67,6 @@ class Validate(unittest.TestCase):
         for url in ("https://github.com/owner/repo/actions/runs/1 x", "javascript:x", 5):
             with self.subTest(url=url):
                 self.assertIsNotNone(rl.validate(entry(run_url=url)))
-        self.assertIsNone(rl.validate(entry(run_url=None)))
 
     def test_runner(self):
         for runner in ([], {"Image OS": "x"}, {"image_os": "a\nb"}, {"image_os": 1}, {"image_os": "x" * 501}):
@@ -72,8 +76,10 @@ class Validate(unittest.TestCase):
     def test_almalinux(self):
         self.assertIsNotNone(rl.validate(entry(almalinux="9")))
 
-    def test_other_kinds_need_only_schema_and_kind(self):
-        self.assertIsNone(rl.validate({"schema": 1, "kind": "baseline"}))
+    def test_kind_is_build(self):
+        for kind in (None, "baseline"):
+            with self.subTest(kind=kind):
+                self.assertIsNotNone(rl.validate(entry(kind=kind)))
 
 
 class FromRelease(unittest.TestCase):
@@ -87,7 +93,14 @@ class FromRelease(unittest.TestCase):
                     "tag": "v0.20261203.0",
                     "commit": SHA,
                     "run_url": RUN_URL,
-                    "images": {"alma9": {"vhd": {"sha256": A}, "content_digest": B, "almalinux": "9.7"}},
+                    "images": {
+                        "alma9": {
+                            "vhd": {"sha256": A},
+                            "content_digest": B,
+                            "almalinux": "9.7",
+                            "runner": {"image_os": "ubuntu26"},
+                        }
+                    },
                 }
             )
         )
@@ -104,8 +117,12 @@ class FromRelease(unittest.TestCase):
         self.assertEqual((e["tag"], e["commit"], e["source"]), ("v0.20261203.0", SHA, "release"))
 
     def test_other_tag_or_commit_fails(self):
-        self.assertNotEqual(self.run_script("--tag", "v0.20261203.1").returncode, 0)
-        self.assertNotEqual(self.run_script("--commit", "2" * 40).returncode, 0)
+        self.assertNotEqual(self.run_script("--tag", "v0.20261203.1", "--commit", SHA).returncode, 0)
+        self.assertNotEqual(self.run_script("--tag", "v0.20261203.0", "--commit", "2" * 40).returncode, 0)
+
+    def test_tag_and_commit_are_required(self):
+        self.assertNotEqual(self.run_script("--tag", "v0.20261203.0").returncode, 0)
+        self.assertNotEqual(self.run_script("--commit", SHA).returncode, 0)
 
 
 class Moved(unittest.TestCase):

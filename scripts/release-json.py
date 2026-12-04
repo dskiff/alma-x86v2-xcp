@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Write a release's release.json: what it published, and what it was built from.
 
-Usage: release-json.py --tag TAG --commit SHA [--base TAG] [--prerelease]
-                       [--run-url URL] [--reasons FILE] [--classification FILE]
-                       [--base-assets DIR] ASSETS_DIR > release.json
+Usage: release-json.py --tag TAG --commit SHA --run-url URL --reasons FILE
+                       [--prerelease] [--base TAG --base-assets DIR]
+                       [--classification FILE] ASSETS_DIR > release.json
 
 ASSETS_DIR holds this release's <image>-<AlmaLinux version>-<tag>.SHA256SUMS,
-.content-digest and .evidence.tar.gz assets (see release.yml). --base-assets,
-when given, holds the base release's .SHA256SUMS and .content-digest, so each
-image says whether it changed since the base. The commits since the base come
-from git, so this runs in a checkout that has both (fetch-depth: 0).
+.content-digest and .evidence.tar.gz assets (see release.yml); each evidence
+tarball has the build's runner.txt. --base-assets holds the base release's
+.SHA256SUMS and .content-digest, so each image says whether it changed since
+the base. The commits since the base come from git, so this runs in a
+checkout that has both (fetch-depth: 0). --base and --base-assets go
+together; only the first release has no base.
 
 --classification is the output of `scripts/release-inputs.py classify BASE
 COMMIT` (step 1's classifier over release/inputs.toml): a JSON object whose
@@ -36,7 +38,7 @@ check to read its baseline from instead of parsing the notes:
       "base": {"vhd_sha256": "...", "content_digest": "..."} or null,
       "changed": {"vhd": true, "content": false} or null,
       "classification": {"rule": "release", "classes": {...}, ...} or null,
-      "runner": {"image_os": "ubuntu26", ...} or null   # scripts/repro/runner-info.sh
+      "runner": {"image_os": "ubuntu26", ...}   # scripts/repro/runner-info.sh
     }
   }
 }
@@ -94,8 +96,8 @@ def parse_runner(text: str) -> dict[str, str]:
     return info
 
 
-def from_evidence(path: str) -> tuple[dict[str, str] | None, int | None]:
-    """The runner info and source_date_epoch in an evidence tarball, None for each it lacks."""
+def from_evidence(path: str) -> tuple[dict[str, str], int | None]:
+    """The runner info and source_date_epoch in an evidence tarball (None for an epoch it lacks)."""
     runner = epoch = None
     with tarfile.open(path, "r:gz") as tar:
         for member in tar.getmembers():
@@ -106,6 +108,8 @@ def from_evidence(path: str) -> tuple[dict[str, str] | None, int | None]:
                 value = tar.extractfile(member).read().decode().strip()
                 if value.isdigit():
                     epoch = int(value)
+    if runner is None:
+        fail(f"{path} has no runner.txt")
     return runner, epoch
 
 
@@ -157,7 +161,10 @@ def image_record(
     runner, epoch = from_evidence(files["evidence"])
 
     base = changed = None
-    if base_files and "sums" in base_files and "digest" in base_files:
+    if base_files is not None:
+        for kind in ("sums", "digest"):
+            if kind not in base_files:
+                fail(f"the base release has no {kind} asset for {image}")
         base_sums = read_sums(base_files["sums"])
         base_vhd = [d for n, d in base_sums.items() if n.endswith(".vhd")]
         if len(base_vhd) != 1:
@@ -187,8 +194,8 @@ def main() -> None:
     p.add_argument("--commit", required=True)
     p.add_argument("--base", default="")
     p.add_argument("--prerelease", action="store_true")
-    p.add_argument("--run-url", default="")
-    p.add_argument("--reasons", help="file with one reason per line")
+    p.add_argument("--run-url", required=True)
+    p.add_argument("--reasons", required=True, help="file with one reason per line")
     p.add_argument("--classification", help="output of scripts/release-inputs.py classify")
     p.add_argument("--base-assets", help="directory with the base release's .SHA256SUMS and .content-digest")
     p.add_argument("assets", help="directory with this release's assets")
@@ -204,8 +211,10 @@ def main() -> None:
     if not images:
         fail(f"no assets for {version} in {args.assets}")
 
+    if bool(args.base) != bool(args.base_assets):
+        fail("--base and --base-assets go together")
     base_images: dict[str, dict[str, str]] = {}
-    if args.base and args.base_assets:
+    if args.base:
         base_images = assets_by_image(args.base_assets, args.base)
 
     classification: dict[str, object] = {}
@@ -215,10 +224,8 @@ def main() -> None:
         if not isinstance(classification, dict):
             fail(f"{args.classification} has no images object")
 
-    reasons: list[str] = []
-    if args.reasons:
-        with open(args.reasons, encoding="utf-8") as f:
-            reasons = [line.strip() for line in f if line.strip()]
+    with open(args.reasons, encoding="utf-8") as f:
+        reasons = [line.strip() for line in f if line.strip()]
 
     # Images in AlmaLinux version order: alma9 before alma10.
     order = sorted(images, key=lambda i: int(i.removeprefix("alma")))
@@ -228,7 +235,7 @@ def main() -> None:
         "commit": args.commit,
         "prerelease": args.prerelease,
         "base": args.base or None,
-        "run_url": args.run_url or None,
+        "run_url": args.run_url,
         "reasons": reasons,
         "commits": commits(args.base, args.commit) if args.base else None,
         "images": {i: image_record(i, images[i], version, base_images.get(i), classification.get(i)) for i in order},

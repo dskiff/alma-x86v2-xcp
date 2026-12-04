@@ -94,7 +94,7 @@ def baseline(repo: Path, entries: list[dict], image: str, base_commit: str) -> t
     best: tuple[int, dict] | None = None
     distance: dict[str, int | None] = {}
     for e in entries:
-        if e.get("kind") != "build" or e["image"] != image:
+        if e["image"] != image:
             continue
         commit = e["commit"]
         if commit not in distance:
