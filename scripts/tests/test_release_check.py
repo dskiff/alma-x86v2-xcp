@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s scripts/tests
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -22,6 +23,7 @@ from test_release_inputs import Repo  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "release-check.py"
 
+sys.path.insert(0, str(ROOT / "scripts"))  # the scripts import release_common
 spec = importlib.util.spec_from_file_location("release_check", SCRIPT)
 rc = importlib.util.module_from_spec(spec)
 sys.modules["release_check"] = rc
@@ -469,7 +471,11 @@ class HelpersTest(unittest.TestCase):
             manifest = "".join(json.dumps(e) + "\n" for e in entries)
             (path / "digest" / "manifest" / "root").write_text(manifest)
             (path / "digest" / "manifest" / "boot").write_text("")
-            sums = {"layout/lvm": layout, "manifest/boot": "0", "manifest/root": str(hash(manifest))}
+            sums = {
+                "layout/lvm": hashlib.sha256(layout.encode()).hexdigest(),
+                "manifest/boot": hashlib.sha256(b"").hexdigest(),
+                "manifest/root": hashlib.sha256(manifest.encode()).hexdigest(),
+            }
             (path / "digest" / "SHA256SUMS").write_text("".join(f"{h}  {n}\n" for n, h in sums.items()))
 
         same = {"path": "/etc/a", "sha256": "1", "size": 1, "mtime": 1}

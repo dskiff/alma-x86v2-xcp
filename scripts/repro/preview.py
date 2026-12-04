@@ -44,7 +44,6 @@ classes that can change the image; the table lists every class.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import subprocess
 import sys
@@ -52,35 +51,12 @@ from pathlib import Path
 
 LABEL = "image-change-expected"
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
 
-
-def load(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module  # dataclasses look their module up
-    spec.loader.exec_module(module)
-    return module
-
+from release_common import git, is_ancestor, load, read_snapshot, rev  # noqa: E402
 
 release_inputs = load("release_inputs", HERE.parent / "release-inputs.py")
 release_ledger = load("release_ledger", HERE.parent / "release-ledger.py")
-
-
-def git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", str(repo), *args], check=check, capture_output=True, text=True)
-
-
-def rev(repo: Path, ref: str) -> str:
-    return git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").stdout.strip()
-
-
-def read_build(snapshot: Path) -> dict[str, str]:
-    """The .vhd's SHA-256 and the content digest of one build's snapshot."""
-    vhd = [line.split()[0] for line in (snapshot / "files.sha256").read_text().splitlines() if line.endswith(".vhd")]
-    if len(vhd) != 1:
-        sys.exit(f"ERROR: {snapshot}/files.sha256 doesn't list exactly one .vhd")
-    digest = (snapshot / "digest" / "DIGEST").read_text().strip()
-    return {"vhd_sha256": vhd[0], "content_digest": digest}
 
 
 def read_ledger(path: Path) -> list[dict]:
@@ -100,10 +76,10 @@ def baseline(repo: Path, entries: list[dict], image: str, base_commit: str) -> t
         if commit not in distance:
             # A commit this checkout doesn't have, or one off main's history
             # (git merge-base --is-ancestor fails for both), isn't a baseline.
-            if git(repo, "merge-base", "--is-ancestor", commit, base_commit, check=False).returncode != 0:
+            if not is_ancestor(repo, commit, base_commit):
                 distance[commit] = None
             else:
-                distance[commit] = int(git(repo, "rev-list", "--count", f"{commit}..{base_commit}").stdout)
+                distance[commit] = int(git(repo, "rev-list", "--count", f"{commit}..{base_commit}"))
         d = distance[commit]
         if d is None:
             continue
@@ -294,10 +270,10 @@ def main() -> int:
     p.add_argument("head")
     args = p.parse_args()
 
-    repo = Path(git(args.repo, "rev-parse", "--show-toplevel").stdout.strip())
+    repo = Path(git(args.repo, "rev-parse", "--show-toplevel").strip())
     table = release_inputs.Table.load(repo / "release" / "inputs.toml")
     head = rev(repo, args.head)
-    base_commit = git(repo, "merge-base", rev(repo, args.base), head).stdout.strip()
+    base_commit = git(repo, "merge-base", rev(repo, args.base), head).strip()
     pr = release_inputs.classify(table, repo, base_commit, head)["images"]
     entries = read_ledger(args.ledger)
 
@@ -305,8 +281,9 @@ def main() -> int:
     spans: dict[str, dict] = {}
     for image in table.images:
         snapshot = args.snapshots / f"repro-{image}-a"
-        if not snapshot.is_dir():
-            sys.exit(f"ERROR: no snapshot {snapshot}")
+        build = read_snapshot(snapshot)
+        if build is None:
+            sys.exit(f"ERROR: no complete snapshot {snapshot}")
         base = baseline(repo, entries, image, base_commit)
         between = None
         if base is not None and base[1] > 0:
@@ -314,9 +291,7 @@ def main() -> int:
             if commit not in spans:
                 spans[commit] = release_inputs.classify(table, repo, commit, base_commit)["images"]
             between = spans[commit][image]
-        results.append(
-            judge(table, image, read_build(snapshot), base, pr[image], between, args.labelled, not args.no_enforce)
-        )
+        results.append(judge(table, image, build, base, pr[image], between, args.labelled, not args.no_enforce))
 
     for r in results:
         level = "error" if r["fail"] else ("warning" if r["warn"] else "notice")

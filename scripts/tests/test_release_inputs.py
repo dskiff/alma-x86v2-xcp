@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "release-inputs.py"
 TABLE = ROOT / "release" / "inputs.toml"
 
+sys.path.insert(0, str(ROOT / "scripts"))  # the scripts import release_common
 spec = importlib.util.spec_from_file_location("release_inputs", SCRIPT)
 release_inputs = importlib.util.module_from_spec(spec)
 sys.modules["release_inputs"] = release_inputs  # dataclasses look their module up

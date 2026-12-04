@@ -86,13 +86,15 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+import release_common
+from release_common import fail, git, load, parse_runner, read_sums
 
 HERE = Path(__file__).resolve().parent
 LABEL = "image-change-expected"
@@ -171,22 +173,12 @@ MAX_PATHS = 15
 SERIAL = re.compile(r"^\S+ serial\| ")  # scripts/repro/watch-install.sh's copy of the guest console
 
 
-def load(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module  # dataclasses look their module up
-    spec.loader.exec_module(module)
-    return module
-
-
 release_inputs = load("release_inputs", HERE / "release-inputs.py")
 release_json = load("release_json", HERE / "release-json.py")
 release_ledger = load("release_ledger", HERE / "release-ledger.py")
 
-
-def fail(msg: str) -> None:
-    print(f"release-check: {msg}", file=sys.stderr)
-    sys.exit(2)
+# A failure here is the check's own error (exit 2), not a verdict.
+release_common.FAIL_STATUS = 2
 
 
 def one_line(text: str | None) -> str:
@@ -198,18 +190,14 @@ def one_line(text: str | None) -> str:
 
 
 def read_snapshot(snapshot: Path) -> dict | None:
-    """A build's .vhd SHA-256, content digest, runner and AlmaLinux version (scripts/repro/snapshot.sh,
-    and runner.txt from scripts/repro/runner-info.sh).
+    """A build's .vhd SHA-256 and content digest (release_common.read_snapshot), runner (runner.txt from
+    scripts/repro/runner-info.sh) and AlmaLinux version.
 
     None when the snapshot isn't there or is incomplete: the build didn't finish.
     """
-    sums = snapshot / "files.sha256"
-    digest = snapshot / "digest" / "DIGEST"
-    if not sums.is_file() or not digest.is_file():
+    build = release_common.read_snapshot(snapshot)
+    if build is None:
         return None
-    vhd = [line.split()[0] for line in sums.read_text().splitlines() if line.endswith(".vhd")]
-    if len(vhd) != 1:
-        fail(f"{sums} doesn't list exactly one .vhd")
     runner = snapshot / "runner.txt"
     if not runner.is_file():
         fail(f"{snapshot} has no runner.txt")
@@ -218,9 +206,8 @@ def read_snapshot(snapshot: Path) -> dict | None:
     if m is None:
         fail(f"{os_release} has no VERSION_ID")
     return {
-        "vhd_sha256": vhd[0],
-        "content_digest": digest.read_text().strip(),
-        "runner": release_json.parse_runner(runner.read_text()),
+        **build,
+        "runner": parse_runner(runner.read_text()),
         # For the ledger entry.
         "almalinux": m.group(1),
     }
@@ -233,7 +220,7 @@ def read_base(directory: Path, tag: str) -> dict[str, dict]:
         for kind in ("sums", "digest", "evidence"):
             if kind not in files:
                 fail(f"{tag} has no {kind} asset for {image}")
-        sums = release_json.read_sums(files["sums"])
+        sums = read_sums(files["sums"])
         vhd = [d for n, d in sums.items() if n.endswith(".vhd")]
         if len(vhd) != 1:
             fail(f"{files['sums']} doesn't have exactly one .vhd digest")
@@ -270,10 +257,7 @@ def read_release_rebuild(directory: Path, image: str, base: dict) -> dict:
 
 def digest_sums(snapshot: Path) -> dict[str, str]:
     """A snapshot's content digest parts (digest/SHA256SUMS) as {name: sha256}."""
-    path = snapshot / "digest" / "SHA256SUMS"
-    if not path.is_file():
-        return {}
-    return {name: h for h, name in (line.split(maxsplit=1) for line in path.read_text().splitlines() if line.strip())}
+    return read_sums(snapshot / "digest" / "SHA256SUMS", missing_ok=True)
 
 
 def manifest(path: Path) -> dict[str, dict]:
@@ -841,9 +825,7 @@ def alert(result: dict, repo: str) -> None:
 
 def commits_since(repo: Path, base: str, head: str, github: str | None) -> list[dict]:
     table = release_inputs.Table.load(repo / "release" / "inputs.toml")
-    out = release_inputs.git(
-        repo, "rev-list", "--first-parent", "--reverse", "--format=%H%x00%P%x00%s", f"{base}..{head}"
-    )
+    out = git(repo, "rev-list", "--first-parent", "--reverse", "--format=%H%x00%P%x00%s", f"{base}..{head}")
     commits = []
     for line in out.splitlines():
         if line.startswith("commit "):
@@ -1049,7 +1031,7 @@ def main() -> int:
     args = p.parse_args()
     repo = os.environ.get("GH_REPO", "")
     if args.cmd in ("commits", "decide"):
-        args.repo = Path(release_inputs.git(args.repo, "rev-parse", "--show-toplevel").strip())
+        args.repo = Path(git(args.repo, "rev-parse", "--show-toplevel").strip())
 
     if args.cmd == "commits":
         github = None if args.no_github else (repo or fail("set GH_REPO, or pass --no-github"))
