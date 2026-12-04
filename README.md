@@ -241,8 +241,9 @@ What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
   parts of its content digest and the paths that differ, and the runner tools
   that moved. The same drift the next day doesn't comment again; a different
   one does, and a day whose rebuild matches again says so on the issue. Run
-  the Rebuild release workflow by hand to rebuild any release; it fails if
-  either image differs.
+  the Rebuild release workflow by hand to rebuild any release from
+  v0.20261204.1 on, the first built with sealed RPM lockfiles (an older tag
+  fails at once); it fails if either image differs.
 - The Release check workflow builds main's images on every push to main and
   daily, and compares them with the latest release. Every build goes into the
   image-digests ledger, so when an image differs from the release, the check
