@@ -105,6 +105,37 @@ fi
 grub2-editenv - list
 ls /boot/loader/entries
 
+# No serial console in the image: on XCP-ng it delays boot by seconds per
+# secondary vCPU (see the bootloader command in http/storage.ks.pkrtpl). The
+# installer boots with console=ttyS0 (the boot command in alma*.pkr.hcl), and
+# Anaconda copies that into the installed system's kernel command line; for
+# a serial console it also makes GRUB itself use the serial port. Remove both
+# only now, so that this build's own boot, and its shutdown after this
+# script, are still in serial.log. scripts/boot-test.sh checks that a clone
+# boots without it.
+cmdline_files=(/etc/default/grub /boot/loader/entries/*.conf)
+# kernel-install reads this, where it exists, for the kernels a clone
+# installs later.
+if [[ -e /etc/kernel/cmdline ]]; then cmdline_files+=(/etc/kernel/cmdline); fi
+sed -i -E 's/console=ttyS[^ "]* //g; s/ ?console=ttyS[^ "]*//g' "${cmdline_files[@]}"
+# What Anaconda writes when the installer's console isn't a serial port.
+sed -i -E '/^GRUB_SERIAL_COMMAND=/d; s/^GRUB_TERMINAL=.*/GRUB_TERMINAL_OUTPUT="console"/' /etc/default/grub
+grub2-mkconfig -o /boot/grub2/grub.cfg
+cat "${cmdline_files[@]}"
+# Nothing may be left: the kernel's console, GRUB's settings, or the commands
+# grub2-mkconfig makes of them in grub.cfg. The console the kickstart asks
+# for must still be there.
+serial_files=("${cmdline_files[@]}" /boot/grub2/grub.cfg)
+if [[ -e /boot/grub2/grubenv ]]; then serial_files+=(/boot/grub2/grubenv); fi
+serial='console=ttyS|^GRUB_SERIAL_COMMAND=|^GRUB_TERMINAL.*=.*serial|^[[:space:]]*serial([[:space:]]|$)|^[[:space:]]*terminal_(input|output)[[:space:]].*serial'
+if grep -nE "${serial}" "${serial_files[@]}"; then
+  echo "ERROR: the image is still configured to use a serial console" >&2
+  exit 1
+fi
+for entry in /boot/loader/entries/*.conf; do
+  grep -qE '^options .*\bconsole=tty0\b' "${entry}"
+done
+
 # Hand freed blocks back to the disk image (disk_discard / disk_detect_zeroes =
 # unmap), which keeps the qcow2, and so finalize.sh's copies of it, small. A
 # failed trim fails the build.

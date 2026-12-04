@@ -99,7 +99,9 @@ CIS profile configures journald, and the image has no rsyslog, so there's no
 The image writes nothing to a serial port: the kernel's only console is
 `tty0`, GRUB uses the VGA console, and no login prompt runs on `ttyS0`. On
 XCP-ng a serial console delays boot by seconds per vCPU. The build fails if a
-serial console ends up in the image (`scripts/check-console.sh`).
+serial console ends up in the image, and the boot test fails if a clone
+writes to one. The build VM itself does use a serial console, for
+`serial.log`: `scripts/seal.sh` removes it as the last step.
 
 ## package sources
 
