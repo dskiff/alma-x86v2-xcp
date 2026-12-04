@@ -35,7 +35,9 @@ reference; this file is the short version for working in the repo.
 - Required: **CI** (`ci.yml`: packer fmt/validate, ksvalidator, shellcheck,
   ruff check + format, `scripts/release-inputs.py check`, unit tests in
   `scripts/tests`) and **Reproducible** (`reproducibility.yml`: builds each
-  image twice on separate runners, fails on any difference, boot-tests one).
+  image twice on separate runners, fails on any difference, boot-tests one),
+  plus code scanning results from CodeQL and zizmor (`zizmor.yml`). Each of
+  these must run on every PR: one that never reports blocks the merge.
 - The Reproducibility run's summary previews what merging does to each image
   versus main's latest build in the ledger. A build tooling change that
   changes an image fails unless the PR has the `image-change-expected` label;

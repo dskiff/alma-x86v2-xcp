@@ -1,13 +1,12 @@
 name: zizmor
 
+# On every PR and push to main, with no paths filter: main's ruleset requires
+# code scanning results from zizmor, and a PR it never ran on waits for them
+# forever.
 on:
-  pull_request:
-    paths:
-      - ".github/**"
+  pull_request: {}
   push:
     branches: [main]
-    paths:
-      - ".github/**"
   # The online audits (known-vulnerable-actions, impostor-commit, ...) can turn
   # up problems in actions that haven't changed here, so also run weekly.
   schedule:
