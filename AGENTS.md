@@ -1,0 +1,84 @@
+# AGENTS.md
+
+AlmaLinux 9 and 10 cloud-init images for XCP-ng (x86_64_v2), built so that the
+same commit always gives the same `.vhd`, byte for byte. README.md is the full
+reference; this file is the short version for working in the repo.
+
+## Build
+
+- `./build.sh [alma9|alma10]` runs Packer with QEMU (`alma*.pkr.hcl`,
+  `common.pkr.hcl`, kickstarts in `http/`). Set `PKR_VAR_accelerator=kvm` on
+  an x86 Linux host. Output goes to `output/alma_<major>_<commit>_<time>/`.
+- Run it inside `devbox shell` (or direnv): Packer, QEMU, xfsprogs and LVM are
+  pinned in `devbox.json`/`devbox.lock`, and CI uses those exact Nix store
+  paths (`.github/actions/setup-build`). Don't add tools from the runner's apt.
+- Packages come only from `rpms/<image>.lock` (path + SHA-256 per RPM, from
+  the repos in `rpms/<image>.repos`), served to the installer on loopback.
+  `RPM_LOCK=0` builds from the floating repos; that's only for making a lock.
+- Each lockfile ends with a seal (SHA-256 of the rest). Never edit a lockfile
+  by hand: the **RPM lock** workflow rewrites it on a PR (Renovate repo bumps,
+  or changes to templates, kickstarts or the CIS scan), and **RPM lock push**
+  commits it to the PR branch as the rpm-lock GitHub App, so the PR's checks
+  run on that commit. A PR with a stale seal fails Reproducible at once and
+  waits for the lock commit.
+- Reproducibility comes from the lockfiles, `scripts/normalize.sh` (clamps
+  timestamps to the newest package's build time, removes shutdown writes) and
+  `scripts/repack-xfs.sh` (rebuilds each XFS so files land in the same place).
+  Byte-identical output needs Linux, root and the pinned xfsprogs; it's only
+  guaranteed on GitHub's `ubuntu-26.04` runners with KVM.
+- Compare `.vhd` and `.content-digest`, not the `.vhd.zst` or the evidence
+  tarball. `scripts/image-digest.sh` and `scripts/repro/compare.py` say which
+  paths differ.
+
+## CI and merging
+
+- Required: **CI** (`ci.yml`: packer fmt/validate, ksvalidator, shellcheck,
+  ruff check + format, `scripts/release-inputs.py check`, unit tests in
+  `scripts/tests`) and **Reproducible** (`reproducibility.yml`: builds each
+  image twice on separate runners, fails on any difference, boot-tests one).
+- The Reproducibility run's summary previews what merging does to each image
+  versus main's latest build in the ledger. A build tooling change that
+  changes an image fails unless the PR has the `image-change-expected` label;
+  add it and re-run the failed jobs.
+- Every tracked file must match exactly one entry in `release/inputs.toml`
+  (packages, installer ISO, image definition, build tooling, or not an
+  input). Adding a file means adding or extending an entry.
+- Main's ruleset requires branches to be up to date before merging, so merges
+  are serialized: expect to rebase (or merge main) often and wait for the
+  checks to re-run. This is deliberate; each merge gets its own build in the
+  ledger, which is how image changes are attributed to commits.
+- Renovate (`renovate.json`) bumps everything pinned: devbox tools, the boot
+  ISOs, Packer plugins, Nix, linters in `.github/ci-requirements.txt`, action
+  pins, and the RPM repo revisions that trigger a relock.
+- Workflow changes: actions are pinned in `.github/workflows/actions.lock`
+  (regenerate with `gh actions-lock`, never by hand), and zizmor audits the
+  workflows. Keep `permissions: {}` at the top and grant per job.
+
+## Releases
+
+- Versions are `v0.<UTC date>.<patch>` (`scripts/release-version.sh`). Full
+  release tags and the `image-digests` branch (`ledger.jsonl`, every
+  release's and every main build's digests) are written only by the release
+  App from the `release` environment; tags can't be moved or deleted.
+- **Release** (`release.yml`) publishes: on the first and third Monday (a
+  daily cron checks), when a template's ISO changes, or by hand with a
+  reason. A manual run from another branch makes a pre-release, tagged
+  `pre/v0.<date>.<patch>-pre.<n>`.
+- **Release check** (`release-check.yml`) builds main on every push and
+  daily, compares with the latest release, and walks the ledger commit by
+  commit to explain any change: packages, ISO and image definition release;
+  build tooling holds without `image-change-expected`; anything else is
+  drift. It is in shadow mode for now: it reports and opens issues (labels
+  `drift`, `release-held`, `build-broken`) but doesn't release.
+- Its daily run also rebuilds the latest full release from its tag
+  (`rebuild.yml`, also runnable by hand); a mismatch with the published
+  bytes is drift and opens or updates the `drift` issue.
+
+## Conventions
+
+- Shell: `#!/bin/bash` with `set -eux -o pipefail`; must pass shellcheck.
+- Python: stdlib only, `python3 scripts/x.py`, ruff-clean (`ruff.toml`);
+  tests with `python3 -m unittest discover -s scripts/tests`.
+- Comments and docs explain why, in full sentences. Update README.md when
+  behaviour changes.
+- PRs are squash-merged with an imperative, sentence-style title.
