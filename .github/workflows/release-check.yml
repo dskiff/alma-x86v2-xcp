@@ -411,6 +411,10 @@ jobs:
       reasons: ${{ needs.decide.outputs.reasons }}
       base: ${{ needs.plan.outputs.tag }}
       expect: ${{ needs.decide.outputs.expect }}
+    # By name: a called workflow's job gets an environment secret only if the
+    # caller passes it (see release.yml's workflow_call secrets).
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
   # Every finished build of main, in the image-digests ledger
   # (scripts/release-ledger.py), whatever the outcome.
