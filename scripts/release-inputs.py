@@ -7,7 +7,7 @@ Usage:
   release-inputs.py list
 
 The class table is release/inputs.toml (see there). Run from anywhere in the
-repository; --repo and --table point elsewhere.
+repository; --repo points elsewhere.
 
 classify compares two commits (<head> defaults to HEAD; with --merge-base,
 <base> is replaced by the merge base of the two, as a PR's diff is) and
@@ -27,14 +27,13 @@ prints JSON:
       {"path": "<path>", "classes": ["<class>", ...], "images": ["<image>", ...],
        "unclassified": true | false}, ...
     ],
-    "image_inputs_changed": true | false,
     "reproducibility_check": true | false
   }
 
-image_inputs_changed is true when any image's rule isn't drift.
 reproducibility_check says whether the Reproducibility workflow should build:
-when image inputs changed, a lockfile's repository revisions did, or one of
-the table's reproducibility_check paths (the check's own machinery).
+when any image's rule isn't drift, or a lockfile's repository revisions or one
+of the table's reproducibility_check paths (the check's own machinery)
+changed.
 
 An image's rule says what a change of its .vhd since <base> would mean:
 release (an explained, reviewed change), hold (Build tooling changed: release
@@ -255,7 +254,6 @@ def classify(table: Table, repo: Path, base: str, head: str) -> dict:
         "head": head,
         "images": images,
         "paths": paths,
-        "image_inputs_changed": inputs,
         "reproducibility_check": inputs or machinery or revisions,
     }
 
@@ -319,7 +317,6 @@ def list_files(table: Table, repo: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="a path in the repository (default: .)")
-    parser.add_argument("--table", type=Path, help="the class table (default: release/inputs.toml)")
     sub = parser.add_subparsers(dest="command", required=True)
     c = sub.add_parser("classify", help="classify the changes between two commits (JSON)")
     c.add_argument("--merge-base", action="store_true", help="compare from the merge base of base and head")
@@ -331,7 +328,7 @@ def main() -> int:
     args = parser.parse_args()
 
     repo = Path(git(args.repo, "rev-parse", "--show-toplevel").strip())
-    table = Table.load(args.table or repo / "release" / "inputs.toml")
+    table = Table.load(repo / "release" / "inputs.toml")
 
     if args.command == "check":
         return check(table, repo)

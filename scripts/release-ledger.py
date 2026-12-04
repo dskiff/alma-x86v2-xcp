@@ -15,12 +15,6 @@ Usage:
       One entry per image of a published release (scripts/release-json.py).
       With --tag or --commit, fails unless the release is that tag, of that
       commit.
-  release-ledger.py entry --commit SHA --image IMAGE --vhd-sha256 D --content-digest D
-                    --source SOURCE [--tag TAG] [--almalinux X.Y] [--run-url URL]
-                    [--runner runner.txt] > entry.jsonl
-      One entry for one build, such as a check build of a push to main.
-  release-ledger.py check LEDGER
-      Fails unless every line of a ledger file is a valid entry.
   release-ledger.py append ENTRIES
       Appends the entries to the ledger on GitHub, creating the branch the
       first time. Needs GH_TOKEN (contents: write) and GH_REPO (owner/name).
@@ -31,9 +25,6 @@ An entry, one line in the file:
    "source": "release" or "check", "tag": "v0.20261207.0" or null,
    "run_url": "..." or null, "recorded_at": "2026-12-07T09:51:02Z",
    "runner": {"image_os": ..., ...} or null}
-
-kind is "build" for now; the release check will add a kind that marks an
-accepted baseline (accept-drift). A reader skips kinds it doesn't know.
 
 append writes through GitHub's Git database API: it reads the branch's head,
 adds the lines to the file, and moves the branch to a new commit whose parent
@@ -185,18 +176,6 @@ def parse_ledger(text: str, where: str) -> list[dict[str, object]]:
     if text and not text.endswith("\n"):
         fail(f"{where}: the last line has no newline")
     return entries
-
-
-def parse_runner(path: str | None) -> dict[str, str] | None:
-    if not path:
-        return None
-    info = {}
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            key, sep, value = line.rstrip("\n").partition(": ")
-            if sep:
-                info[key] = value
-    return info
 
 
 def from_release(path: str, tag: str | None = None, commit: str | None = None) -> list[dict[str, object]]:
@@ -355,41 +334,12 @@ def main() -> None:
     r.add_argument("--tag", help="fail unless release.json is for this tag")
     r.add_argument("--commit", help="fail unless release.json is for this commit")
     r.add_argument("release_json")
-    e = sub.add_parser("entry")
-    e.add_argument("--commit", required=True)
-    e.add_argument("--image", required=True)
-    e.add_argument("--vhd-sha256", required=True)
-    e.add_argument("--content-digest", required=True)
-    e.add_argument("--source", required=True, choices=SOURCES)
-    e.add_argument("--tag")
-    e.add_argument("--almalinux")
-    e.add_argument("--run-url")
-    e.add_argument("--runner", help="runner.txt from scripts/repro/runner-info.sh")
-    c = sub.add_parser("check")
-    c.add_argument("ledger")
     a = sub.add_parser("append")
     a.add_argument("entries")
     args = p.parse_args()
 
     if args.cmd == "from-release":
         sys.stdout.write(dump(from_release(args.release_json, args.tag, args.commit)))
-    elif args.cmd == "entry":
-        entry = make_entry(
-            commit=args.commit,
-            image=args.image,
-            vhd_sha256=args.vhd_sha256,
-            content_digest=args.content_digest,
-            source=args.source,
-            tag=args.tag,
-            almalinux=args.almalinux,
-            run_url=args.run_url,
-            runner=parse_runner(args.runner),
-        )
-        sys.stdout.write(dump([entry]))
-    elif args.cmd == "check":
-        with open(args.ledger, encoding="utf-8") as f:
-            entries = parse_ledger(f.read(), args.ledger)
-        print(f"{args.ledger}: {len(entries)} valid entries")
     else:
         append(args.entries)
 
