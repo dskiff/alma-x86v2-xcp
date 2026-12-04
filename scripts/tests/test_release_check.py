@@ -48,27 +48,60 @@ def build(vhd: str, content: str, **runner: str) -> dict:
     return {"vhd_sha256": vhd, "content_digest": content, "runner": dict(RUNNER, **runner), "almalinux": "9.9"}
 
 
-def cf(verdict: str, rebuild: dict | None = None) -> dict:
+def rebuilt(verdict: str, rebuild: dict | None = None) -> dict:
+    """read_release_rebuild's result."""
     if verdict == "failed":
         return {"verdict": "failed", "rebuild": None}
     return {"verdict": verdict, "rebuild": rebuild or build(A if verdict == "match" else E, B)}
 
 
-def cls(rule: str, classes: dict | None = None, revision_only: bool = False) -> dict:
-    return {"rule": rule, "classes": classes or {}, "revision_only_lock_bump": revision_only}
+RULES = {
+    "packages": "release",
+    "definition": "release",
+    "tooling": "hold",
+    "not-input": "drift",
+    "repo-revision": "drift",
+}
+HEAD, SHA3 = "9" * 40, "3" * 40
+PACKAGES = {"packages": ["rpms/alma9.lock"]}
+TOOLING = {"tooling": ["devbox.lock"]}
+README = {"not-input": ["README.md"]}
 
 
-NOTHING = cls("drift")
-PACKAGES = cls("release", {"packages": ["rpms/alma9.lock"]})
-TOOLING = cls("hold", {"tooling": ["build.sh"]})
-
-
-def commit(sha: str = SHA1, labels: list[str] | None = None, number: int = 7) -> dict:
+def commit(sha: str, classes: dict | None = None, labels: list[str] | None = None, number: int = 7) -> dict:
+    """A commit on main, with its classes for alma9."""
+    classes = classes or {}
     return {
         "sha": sha,
         "subject": "x",
-        "tooling_images": ["alma9"],
+        "tooling_images": ["alma9"] if "tooling" in classes else [],
+        "classes": {"alma9": classes} if classes else {},
         "prs": [{"number": number, "labels": labels or []}],
+    }
+
+
+def entry(sha: str, vhd: str, content: str = B, at: str = "2026-12-03T10:00:00Z", **runner: str) -> dict:
+    """A ledger entry: alma9 built from sha."""
+    return {
+        "kind": "build",
+        "image": "alma9",
+        "commit": sha,
+        "vhd_sha256": vhd,
+        "content_digest": content,
+        "recorded_at": at,
+        "runner": dict(RUNNER, **runner),
+    }
+
+
+def nix(qemu: str = "11.0", **extra: str) -> dict:
+    """Runner details with QEMU, xfsprogs and LVM from devbox.lock."""
+    return {
+        "qemu": f"QEMU emulator version {qemu}",
+        "qemu_path": f"/nix/store/{qemu}-qemu/bin/qemu-system-x86_64",
+        "qemu_img_path": f"/nix/store/{qemu}-qemu/bin/qemu-img",
+        "mkfs_xfs_path": "/nix/store/x-xfsprogs/bin/mkfs.xfs",
+        "lvm_path": "/nix/store/l-lvm2/bin/lvm",
+        **extra,
     }
 
 
@@ -78,16 +111,14 @@ def judge(**kw) -> dict:
         "base": build(A, B),
         "build": build(A, B),
         "same_commit": False,
-        "counterfactual": None,
-        "classification": NOTHING,
-        "all_classes": None,
-        "tooling_commits": [],
+        "commits": [commit(HEAD)],
+        "ledger": [],
+        "release_rebuild": None,
         "failures": [],
+        "rules": RULES,
         "titles": TITLES,
     }
     args.update(kw)
-    if args["all_classes"] is None:
-        args["all_classes"] = {"alma9": args["classification"], "alma10": NOTHING}
     return rc.judge("alma9", **args)
 
 
@@ -111,118 +142,155 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(r["checked"], [])
 
     def test_same_commit_differs_is_drift(self):
-        r = judge(build=build(C, B), same_commit=True)
+        r = judge(build=build(C, B), same_commit=True, commits=[])
         self.assertVerdict(r, "drift", "drift")
         self.assertTrue(r["drift_kind"].startswith("no runner tool changed"))
 
     def test_host_details_are_context_not_tools(self):
-        r = judge(build=build(C, B, cpu="Intel Xeon", kernel="7.0.0-1018-aws"), same_commit=True)
+        r = judge(build=build(C, B, cpu="Intel Xeon", kernel="7.0.0-1018-aws"), same_commit=True, commits=[])
         self.assertTrue(r["drift_kind"].startswith("no runner tool changed"), r["drift_kind"])
         self.assertTrue(any("cpu" in c for c in r["context"]))
         self.assertFalse(any("cpu" in d for d in r["details"]))
 
-    def test_tag_no_longer_rebuilds_is_drift(self):
-        r = judge(build=build(C, D), classification=PACKAGES, counterfactual=cf("differ", build(E, B, mkfs_xfs="6.19")))
+    # The daily drift check.
+
+    def test_release_no_longer_rebuilds_is_drift(self):
+        r = judge(release_rebuild=rebuilt("differ", build(E, B, mkfs_xfs="6.19")))
         self.assertVerdict(r, "drift", "drift")
         self.assertEqual(r["drift_kind"], "runner tools changed, layout only")
         self.assertTrue(any("mkfs_xfs" in d for d in r["details"]))
         self.assertNotIn("release-held", r["checked"])
 
-    def test_counterfactual_failed_holds(self):
-        failures = [{"image": "alma9", "kind": "counterfactual", "step": "Build", "cause": None}]
-        r = judge(build=build(C, D), classification=PACKAGES, counterfactual=cf("failed"), failures=failures)
-        self.assertVerdict(r, "held", "release-held")
-        self.assertIn("step 'Build' failed", r["message"])
-        self.assertNotIn("drift", r["checked"])
+    def test_release_rebuild_that_didnt_finish_is_drift(self):
+        failures = [{"image": "alma9", "kind": "rebuild", "step": "Build", "cause": "A locked RPM is gone"}]
+        r = judge(release_rebuild=rebuilt("failed"), failures=failures)
+        self.assertVerdict(r, "drift", "drift")
+        self.assertIn("A locked RPM is gone", r["message"])
 
-    def test_rule_drift_is_drift_whatever_the_counterfactual(self):
-        for verdict in ("match", "differ", "failed"):
-            with self.subTest(verdict):
-                r = judge(build=build(C, D), counterfactual=cf(verdict))
-                self.assertVerdict(r, "drift", "drift")
-                self.assertIn("nothing that can change alma9 changed", r["message"])
-                self.assertEqual(set(r["checked"]), set(rc.ALERTS))
+    def test_release_still_rebuilds(self):
+        r = judge(release_rebuild=rebuilt("match"))
+        self.assertVerdict(r, "same", None)
+        self.assertIn(f"Today's rebuild of {TAG} still gives its published bytes", r["context"])
 
-    def test_unexplained_drift_names_suspects_not_the_runner(self):
-        classification = cls("drift", {"not-input": ["README.md"]})
-        others = {"alma9": classification, "alma10": cls("release", {"packages": ["rpms/alma10.lock"]})}
+    def test_head_built_again_differs_from_its_first_build(self):
+        r = judge(build=build(C, D), commits=[commit(HEAD, PACKAGES)], ledger=[entry(HEAD, F, D)])
+        self.assertVerdict(r, "drift", "drift")
+        self.assertIn("the same commit built twice", r["message"])
+
+    def test_head_built_again_matches_its_first_build(self):
+        r = judge(build=build(C, D), commits=[commit(HEAD, PACKAGES)], ledger=[entry(HEAD, C, D)])
+        self.assertVerdict(r, "release", None)
+
+    # Attribution, step by step.
+
+    def test_packages_release(self):
+        r = judge(build=build(C, D), commits=[commit(HEAD, PACKAGES)])
+        self.assertVerdict(r, "release", None)
+        self.assertEqual(r["message"], "alma9 changed (content changed): Packages")
+        self.assertEqual([s["to"] for s in r["steps"]], [f"main's head ({HEAD[:12]})"])
+
+    def test_tool_bump_then_package_bump_releases(self):
+        # A QEMU bump left the image as it was; a package bump changed it.
+        commits = [commit(SHA1, TOOLING), commit(HEAD, PACKAGES)]
+        ledger = [entry(SHA1, A, **nix("11.0"))]
+        r = judge(base=build(A, B, **nix("10.2")), build=build(C, D, **nix("11.0")), commits=commits, ledger=ledger)
+        self.assertVerdict(r, "release", None)
+        self.assertEqual(r["message"], "alma9 changed (content changed): Packages")
+
+    def test_package_bump_then_tool_bump_releases(self):
+        commits = [commit(SHA1, PACKAGES), commit(HEAD, TOOLING)]
         r = judge(
-            build=build(C, D, mkfs_xfs="6.19"),
-            base=build(A, B, image_version="20261116.1"),
-            counterfactual=cf("match"),
-            classification=classification,
-            all_classes=others,
+            base=build(A, B, **nix("10.2")),
+            build=build(C, D, **nix("11.0")),
+            commits=commits,
+            ledger=[entry(SHA1, C, D, **nix("10.2"))],
         )
-        self.assertVerdict(r, "drift", "drift")
-        self.assertEqual(r["drift_kind"], "unexplained by release/inputs.toml")
-        self.assertIn("Suspect: `README.md` (Not an input)", r["details"])
-        self.assertIn("Suspect: `rpms/alma10.lock` (Packages, scoped to alma10)", r["details"])
-        self.assertFalse(any("Runner tool" in d for d in r["details"]))
-
-    def test_revision_only_lock_bump_is_drift(self):
-        classification = cls("drift", {"repo-revision": ["rpms/alma9.lock"]}, revision_only=True)
-        r = judge(build=build(C, D), counterfactual=cf("match"), classification=classification)
-        self.assertVerdict(r, "drift", "drift")
-        self.assertIn("repository revisions", r["message"])
-
-    def test_explained_packages_release(self):
-        r = judge(build=build(C, D), classification=PACKAGES, counterfactual=cf("match"))
         self.assertVerdict(r, "release", None)
-        self.assertIn("Packages", r["message"])
+        self.assertEqual(len(r["steps"]), 1)
 
-    def test_runner_tools_differ_between_build_and_rebuild_holds(self):
-        r = judge(build=build(C, D, mkfs_xfs="6.19"), classification=PACKAGES, counterfactual=cf("match"))
-        self.assertVerdict(r, "held", "release-held")
-        self.assertIn("same runner tools", r["message"])
-
-    def test_host_alone_differing_still_releases(self):
-        r = judge(build=build(C, D, cpu="Intel Xeon"), classification=PACKAGES, counterfactual=cf("match"))
+    def test_tool_bump_between_package_bumps_releases(self):
+        commits = [commit(SHA1, PACKAGES), commit(SHA2, TOOLING), commit(HEAD, PACKAGES)]
+        ledger = [entry(SHA1, C, D), entry(SHA2, C, D)]
+        r = judge(build=build(E, F), commits=commits, ledger=ledger)
         self.assertVerdict(r, "release", None)
+        self.assertEqual(len(r["steps"]), 2)
 
-    def test_unlabelled_tooling_holds(self):
-        r = judge(build=build(C, D), counterfactual=cf("match"), classification=TOOLING, tooling_commits=[commit()])
+    def test_a_gap_judges_its_commits_together(self):
+        # The tool bump's push run was replaced: no entry for it.
+        commits = [commit(SHA1, TOOLING), commit(HEAD, PACKAGES)]
+        r = judge(build=build(C, D), commits=commits)
         self.assertVerdict(r, "held", "release-held")
-        self.assertIn("#7", r["details"][0])
         self.assertEqual(r["unlabelled"], [f"#7 ({SHA1[:12]})"])
+        self.assertIn("2 commits after", r["message"])
 
-    def test_tooling_without_commits_fails_closed(self):
-        r = judge(build=build(C, D), counterfactual=cf("match"), classification=TOOLING, tooling_commits=[])
+    def test_each_commit_counts_by_its_first_build(self):
+        # SHA1 matched when it landed, and drifted on a later daily run.
+        commits = [commit(SHA1, TOOLING), commit(HEAD, PACKAGES)]
+        ledger = [entry(SHA1, E, at="2026-12-04T11:00:00Z"), entry(SHA1, A, at="2026-12-03T10:00:00Z")]
+        self.assertVerdict(judge(build=build(C, D), commits=commits, ledger=ledger), "release", None)
+
+    def test_unlabelled_tooling_that_changed_the_image_holds(self):
+        r = judge(build=build(C, D), commits=[commit(HEAD, TOOLING)])
         self.assertVerdict(r, "held", "release-held")
-        self.assertIn("can't be checked", r["message"])
+        self.assertEqual(r["unlabelled"], [f"#7 ({HEAD[:12]})"])
+        self.assertIn("without the image-change-expected label", r["message"])
 
     def test_labelled_tooling_releases(self):
-        commits = [commit(labels=[rc.LABEL])]
-        r = judge(build=build(C, D), counterfactual=cf("match"), classification=TOOLING, tooling_commits=commits)
+        r = judge(build=build(C, D), commits=[commit(HEAD, TOOLING, [rc.LABEL])])
         self.assertVerdict(r, "release", None)
+        self.assertIn(f"Build tooling labelled {rc.LABEL}", r["message"])
 
     def test_labelled_tooling_layout_only_releases(self):
-        commits = [commit(labels=[rc.LABEL])]
-        r = judge(build=build(C, B), counterfactual=cf("match"), classification=TOOLING, tooling_commits=commits)
-        self.assertVerdict(r, "release", None)
+        self.assertVerdict(judge(build=build(C, B), commits=[commit(HEAD, TOOLING, [rc.LABEL])]), "release", None)
 
-    def test_one_unlabelled_of_two_holds(self):
-        commits = [commit(SHA1, [rc.LABEL]), commit(SHA2, [], 8)]
-        r = judge(build=build(C, D), counterfactual=cf("match"), classification=TOOLING, tooling_commits=commits)
+    def test_packages_with_unlabelled_tooling_in_one_commit_holds(self):
+        r = judge(build=build(C, D), commits=[commit(HEAD, {**PACKAGES, **TOOLING})])
         self.assertVerdict(r, "held", "release-held")
 
     def test_layout_only_otherwise_holds(self):
-        r = judge(build=build(C, B), counterfactual=cf("match"), classification=PACKAGES)
+        r = judge(build=build(C, B), commits=[commit(HEAD, PACKAGES)])
         self.assertVerdict(r, "held", "release-held")
-        self.assertIn("layout only", r["message"])
+        self.assertIn("disk layout only", r["message"])
 
-    def test_setup_build_change_with_differing_rebuild_holds(self):
-        classification = cls("hold", {"tooling": [".github/actions/setup-build/action.yml"]})
-        r = judge(build=build(C, D), counterfactual=cf("differ", build(E, F)), classification=classification)
+    def test_change_with_nothing_that_can_change_it_is_drift(self):
+        r = judge(build=build(C, D), commits=[commit(HEAD, README)])
+        self.assertVerdict(r, "drift", "drift")
+        self.assertEqual(r["drift_kind"], "unexplained by release/inputs.toml")
+        self.assertIn("Suspect: `README.md` (Not an input)", r["details"])
+
+    def test_revision_only_lock_bump_is_drift(self):
+        r = judge(build=build(C, D), commits=[commit(HEAD, {"repo-revision": ["rpms/alma9.lock"]})])
+        self.assertVerdict(r, "drift", "drift")
+
+    def test_no_path_at_all_is_drift(self):
+        r = judge(build=build(C, D), commits=[commit(HEAD)])
+        self.assertVerdict(r, "drift", "drift")
+        self.assertIn("No path that goes into it changed: check the workflows' build settings", r["details"])
+
+    def test_drift_beats_held(self):
+        commits = [commit(SHA1, TOOLING), commit(HEAD, README)]
+        r = judge(build=build(E, F), commits=commits, ledger=[entry(SHA1, C, D)])
+        self.assertVerdict(r, "drift", "drift")
+
+    # The runner between two builds.
+
+    def test_runner_tool_from_ubuntu_differing_holds(self):
+        r = judge(build=build(C, D, mkfs_xfs="6.19"), commits=[commit(HEAD, PACKAGES)])
         self.assertVerdict(r, "held", "release-held")
-        self.assertIn("setup-build", r["message"])
+        self.assertIn("different runner tools", r["message"])
 
-    def test_missing_counterfactual_raises(self):
-        with self.assertRaises(ValueError):
-            judge(build=build(C, D), classification=PACKAGES)
+    def test_pinned_tools_and_the_runner_image_dont_hold(self):
+        base = build(A, B, **nix("10.2", image_version="20261116.1", deb_xfsprogs="6.6", packer="1.14"))
+        head = build(C, D, **nix("11.0", image_version="20261130.1", deb_xfsprogs="6.9", packer="1.15"))
+        self.assertVerdict(judge(base=base, build=head, commits=[commit(HEAD, PACKAGES)]), "release", None)
 
-    def test_missing_classification_raises(self):
-        with self.assertRaises(KeyError):
-            judge(classification={})
+    def test_runner_image_counts_while_a_tool_comes_from_ubuntu(self):
+        r = judge(build=build(C, D, image_version="20261201.1"), commits=[commit(HEAD, PACKAGES)])
+        self.assertVerdict(r, "held", "release-held")
+
+    def test_host_alone_differing_still_releases(self):
+        r = judge(build=build(C, D, cpu="Intel Xeon"), commits=[commit(HEAD, PACKAGES)])
+        self.assertVerdict(r, "release", None)
 
 
 def verdicts(*vs: str) -> list[dict]:
@@ -312,8 +380,8 @@ class HelpersTest(unittest.TestCase):
 
     def test_job_kind(self):
         self.assertEqual(rc.job_kind("Build alma9"), ("build", "alma9"))
-        self.assertEqual(rc.job_kind("Counterfactual / Rebuild alma10"), ("counterfactual", "alma10"))
-        self.assertEqual(rc.job_kind("Counterfactual / Find the release"), ("other", None))
+        self.assertEqual(rc.job_kind("Rebuild the release / Rebuild alma10"), ("rebuild", "alma10"))
+        self.assertEqual(rc.job_kind("Rebuild the release / Find the release"), ("other", None))
         self.assertEqual(rc.job_kind("Triage"), ("other", None))
 
     def test_job_names_match_the_workflows(self):
@@ -336,29 +404,31 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual([k for k, _, _ in d["tools"]], ["mkfs_xfs_path", "lvm_path"])
         self.assertEqual(d["host"], [])
 
-    def test_ledger_bracket_uses_each_commits_first_build(self):
-        commits = [{"sha": SHA1}, {"sha": SHA2}, {"sha": "3" * 40}]
+    def test_first_builds(self):
+        ledger = [entry(SHA1, C, at="3"), entry(SHA1, A, at="1"), dict(entry(SHA2, A), image="alma10")]
+        self.assertEqual({k: e["vhd_sha256"] for k, e in rc.first_builds(ledger, "alma9").items()}, {SHA1: A})
 
-        def entry(sha: str, vhd: str, at: str) -> dict:
-            return {"kind": "build", "image": "alma9", "commit": sha, "vhd_sha256": vhd, "recorded_at": at}
+    def test_disk_tools_moved(self):
+        self.assertIsNone(rc.disk_tools_moved(None, RUNNER))
+        a = dict(RUNNER, **nix("10.2"), packer="1.14", deb_qemu_utils="1")
+        b = dict(RUNNER, **nix("11.0"), packer="1.15", deb_qemu_utils="2", image_version="x")
+        self.assertEqual(rc.disk_tools_moved(a, b), [])
+        # xfsprogs from Ubuntu on one side: its version and the runner image count.
+        b = dict(b, mkfs_xfs_path="/usr/sbin/mkfs.xfs", mkfs_xfs="6.19")
+        moved = [k for k, _, _ in rc.disk_tools_moved(a, b)]
+        self.assertEqual(sorted(moved), ["image_version", "mkfs_xfs", "mkfs_xfs_path"])
 
-        # SHA1 matched when it landed and drifted on a later daily run.
-        ledger = [entry(SHA1, A, "1"), entry(SHA1, C, "3"), entry("3" * 40, C, "4")]
-        b = rc.ledger_bracket("alma9", A, commits, ledger)
-        self.assertEqual((b["same_at"]["sha"], b["differs_at"]["sha"]), (SHA1, "3" * 40))
-        self.assertIsNone(rc.ledger_bracket("alma9", A, commits, ledger[:1]))
-
-    def test_read_counterfactual(self):
+    def test_read_release_rebuild(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
-            self.assertEqual(rc.read_counterfactual(d, "alma9", build(A, B))["verdict"], "failed")
+            self.assertEqual(rc.read_release_rebuild(d, "alma9", build(A, B))["verdict"], "failed")
             snap = d / "rebuild-alma9" / "rebuild"
             (snap / "digest").mkdir(parents=True)
             (snap / "files.sha256").write_text(f"{A}  ./x.vhd\n")
             (snap / "digest" / "DIGEST").write_text(C + "\n")
             # The same bytes with another content digest is a match: the digest changed, not the image.
-            self.assertEqual(rc.read_counterfactual(d, "alma9", build(A, B))["verdict"], "match")
-            self.assertEqual(rc.read_counterfactual(d, "alma9", build(E, B))["verdict"], "differ")
+            self.assertEqual(rc.read_release_rebuild(d, "alma9", build(A, B))["verdict"], "match")
+            self.assertEqual(rc.read_release_rebuild(d, "alma9", build(E, B))["verdict"], "differ")
 
 
 def result(head: str = SHA1, message: str = "alma9 drifted", details: list | None = None, **kw) -> dict:
@@ -481,7 +551,7 @@ class AlertTest(unittest.TestCase):
 
 
 class CliTest(unittest.TestCase):
-    """differs, commits, decide and ledger-entries, end to end, on a scratch repository."""
+    """commits, decide and ledger-entries, end to end, on a scratch repository."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -496,8 +566,8 @@ class CliTest(unittest.TestCase):
             (self.base / f"{stem}.SHA256SUMS").write_text(f"{vhd}  {stem}.vhd\n{E}  {stem}.vhd.zst\n")
             (self.base / f"{stem}.content-digest").write_text(content + "\n")
         self.snapshots = self.dir / "snapshots"
-        self.counterfactual = self.dir / "counterfactual"
-        self.counterfactual.mkdir()
+        self.ledger = self.dir / "ledger.jsonl"
+        self.ledger.write_text("")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -510,6 +580,19 @@ class CliTest(unittest.TestCase):
         (root / "runner.txt").write_text("image_os: ubuntu26\nmkfs_xfs: 6.18\n")
         (root / "evidence" / "os-release").write_text('VERSION_ID="9.9"\n')
 
+    def record(self, commit: str, image: str, vhd: str, content: str) -> None:
+        """A ledger entry, as the push run for commit would have appended it."""
+        e = rc.release_ledger.make_entry(
+            commit=commit,
+            image=image,
+            vhd_sha256=vhd,
+            content_digest=content,
+            source="check",
+            runner={"image_os": "ubuntu26", "mkfs_xfs": "6.18"},
+        )
+        with self.ledger.open("a") as f:
+            f.write(json.dumps(e) + "\n")
+
     def run_script(self, *args: str, ok: bool = True):
         p = subprocess.run(
             [sys.executable, str(SCRIPT), "--repo", str(self.repo.root), *args], capture_output=True, text=True
@@ -520,82 +603,105 @@ class CliTest(unittest.TestCase):
             raise AssertionError(p.stderr)
         return json.loads(p.stdout)
 
-    def decide(self, head: str, rebuilt: list[str], *extra: str, ok: bool = True):
-        classification = self.dir / "classification.json"
-        classification.write_text(json.dumps(self.repo.classify(self.base_commit, head)))
+    def decide(self, head: str, *extra: str, ok: bool = True):
         commits = self.dir / "commits.json"
         commits.write_text(json.dumps(self.run_script("commits", "--no-github", self.base_commit, head)))
         return self.run_script(
             "decide",
             *("--base-dir", str(self.base), "--base-tag", TAG, "--base-commit", self.base_commit),
-            *("--head", head, "--classification", str(classification), "--commits", str(commits)),
-            *("--snapshots", str(self.snapshots), "--counterfactual", str(self.counterfactual)),
-            *("--counterfactual-images", json.dumps(rebuilt)),
+            *("--head", head, "--commits", str(commits), "--snapshots", str(self.snapshots)),
+            *("--ledger", str(self.ledger)),
             *extra,
             ok=ok,
         )
-
-    def differs(self, head: str) -> list[str]:
-        return self.run_script(
-            "differs",
-            *("--base-dir", str(self.base), "--base-tag", TAG, "--base-commit", self.base_commit, "--head", head),
-            *("--snapshots", str(self.snapshots)),
-        )["images"]
 
     def test_package_change_releases_alma9_only(self):
         head = self.repo.edit("rpms/alma9.lock", "bash-5.1.rpm", "bash-5.2.rpm")
         self.snapshot(self.snapshots / "check-alma9", F, F)
         self.snapshot(self.snapshots / "check-alma10", C, D)
-        self.assertEqual(self.differs(head), ["alma9"])
-        self.assertEqual(self.differs(self.base_commit), [])
-        self.snapshot(self.counterfactual / "rebuild-alma9" / "rebuild", A, B)
-        out = self.decide(head, ["alma9"], "--shadow", "--approve", "")
+        out = self.decide(head, "--shadow", "--approve", "")
         self.assertEqual((out["outcome"], out["release"]), ("release", True))
         self.assertEqual([i["verdict"] for i in out["images"]], ["release", "same"])
+
+    def test_tool_bump_then_package_bump_releases(self):
+        tooling = self.repo.commit({"build.sh": "#!/bin/bash\n# new\n"})
+        self.record(tooling, "alma9", A, B)
+        self.record(tooling, "alma10", C, D)
+        head = self.repo.edit("rpms/alma9.lock", "bash-5.1.rpm", "bash-5.2.rpm")
+        self.snapshot(self.snapshots / "check-alma9", F, F)
+        self.snapshot(self.snapshots / "check-alma10", C, D)
+        out = self.decide(head)
+        self.assertEqual(out["outcome"], "release", out["images"][0]["message"])
+        self.assertEqual(out["images"][0]["message"], "alma9 changed (content changed): Packages")
+
+    def test_tool_bump_without_its_build_holds(self):
+        self.repo.commit({"build.sh": "#!/bin/bash\n# new\n"})
+        head = self.repo.edit("rpms/alma9.lock", "bash-5.1.rpm", "bash-5.2.rpm")
+        self.snapshot(self.snapshots / "check-alma9", F, F)
+        self.snapshot(self.snapshots / "check-alma10", C, D)
+        out = self.decide(head)
+        self.assertEqual((out["outcome"], out["alerts"]), ("held", ["release-held"]))
 
     def test_readme_change_that_changes_an_image_is_drift(self):
         head = self.repo.commit({"README.md": "new\n"})
         self.snapshot(self.snapshots / "check-alma9", F, B)
         self.snapshot(self.snapshots / "check-alma10", C, D)
-        self.snapshot(self.counterfactual / "rebuild-alma9" / "rebuild", A, B)
-        out = self.decide(head, ["alma9"])
+        out = self.decide(head)
         self.assertEqual((out["outcome"], out["alerts"]), ("drift", ["drift"]))
         self.assertIn("Suspect: `README.md` (Not an input)", out["images"][0]["details"])
 
-    def test_broken_build_and_unfinished_rebuild(self):
+    def test_daily_rebuild_of_the_release_that_differs_is_drift(self):
+        head = self.repo.commit({"README.md": "new\n"})
+        self.snapshot(self.snapshots / "check-alma9", A, B)
+        self.snapshot(self.snapshots / "check-alma10", C, D)
+        rebuild = self.dir / "rebuild"
+        self.snapshot(rebuild / "rebuild-alma9" / "rebuild", E, B)
+        self.snapshot(rebuild / "rebuild-alma10" / "rebuild", C, D)
+        out = self.decide(head, "--release-rebuild", str(rebuild))
+        self.assertEqual([i["verdict"] for i in out["images"]], ["drift", "same"])
+        self.assertEqual([i["release_rebuild"] for i in out["images"]], ["differ", "match"])
+
+    def test_broken_build(self):
         head = self.repo.edit("rpms/alma9.lock", "bash-5.1.rpm", "bash-5.2.rpm")
         self.snapshot(self.snapshots / "check-alma9", F, F)
         failures = self.dir / "failures.json"
         broken = {"job": "Build alma10", "kind": "build", "image": "alma10", "step": "Build", "cause": None, "url": "u"}
         failures.write_text(json.dumps([broken]))
-        out = self.decide(head, ["alma9"], "--failures", str(failures))
-        self.assertEqual([i["verdict"] for i in out["images"]], ["held", "broken"])
+        out = self.decide(head, "--failures", str(failures))
+        self.assertEqual([i["verdict"] for i in out["images"]], ["release", "broken"])
         self.assertEqual((out["outcome"], out["clear"]), ("broken", []))
 
     def test_missing_snapshot_of_a_build_that_didnt_fail_is_the_checks_error(self):
         head = self.repo.commit({"README.md": "new\n"})
         self.snapshot(self.snapshots / "check-alma9", A, B)
-        p = self.decide(head, [], ok=False)
+        p = self.decide(head, ok=False)
         self.assertEqual(p.returncode, 2)
         self.assertIn("no snapshot of alma10", p.stderr)
 
-    def test_rebuild_triage_didnt_ask_for_is_the_checks_error(self):
-        head = self.repo.edit("rpms/alma9.lock", "bash-5.1.rpm", "bash-5.2.rpm")
-        self.snapshot(self.snapshots / "check-alma9", F, F)
+    def test_commits_that_dont_end_at_the_head_are_the_checks_error(self):
+        head = self.repo.commit({"README.md": "new\n"})
+        self.snapshot(self.snapshots / "check-alma9", A, B)
         self.snapshot(self.snapshots / "check-alma10", C, D)
-        p = self.decide(head, [], ok=False)
+        commits = self.dir / "commits.json"
+        commits.write_text("[]")
+        p = self.run_script(
+            "decide",
+            *("--base-dir", str(self.base), "--base-tag", TAG, "--base-commit", self.base_commit),
+            *("--head", head, "--commits", str(commits), "--snapshots", str(self.snapshots)),
+            ok=False,
+        )
         self.assertEqual(p.returncode, 2)
-        self.assertIn("triage didn't ask", p.stderr)
+        self.assertIn("don't end at", p.stderr)
 
     def test_bad_ledger_is_a_warning(self):
         head = self.repo.edit("rpms/alma9.lock", "bash-5.1.rpm", "bash-5.2.rpm")
         self.snapshot(self.snapshots / "check-alma9", F, F)
         self.snapshot(self.snapshots / "check-alma10", C, D)
-        self.snapshot(self.counterfactual / "rebuild-alma9" / "rebuild", A, B)
-        ledger = self.dir / "ledger.jsonl"
-        ledger.write_text("not json\n")
-        out = self.decide(head, ["alma9"], "--ledger", str(ledger))
-        self.assertEqual(out["outcome"], "release")
+        self.ledger.write_text("not json\n")
+        p = self.decide(head, ok=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["outcome"], "release")
+        self.assertIn("judged as one", p.stderr)
 
     def test_ledger_entries(self):
         self.snapshot(self.snapshots / "check-alma9", A, B)

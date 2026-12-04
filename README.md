@@ -222,16 +222,22 @@ What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
   That catches what a side-by-side build can't: anything that depends on the
   date, or on the runner's tools as they're updated.
 - The Release check workflow builds main's images on every push to main and
-  daily, and compares them with the latest release. When an image differs, it
-  rebuilds the release's tag too (the Rebuild release workflow, as the
-  counterfactual): if the tag still gives the published bytes, the difference
-  is the repo's, and the classes of the changes since the tag say whether it
-  releases; if it doesn't, the cause is usually outside the repo, which is
-  drift. Two exceptions: the rebuild uses main's setup-build, so when that
-  changed since the tag the difference can't be attributed and is held; and
-  when the tag still rebuilds but `release/inputs.toml` says nothing that can
-  change the image changed, it's drift whose likely cause is a misclassified
-  path (`scripts/release-check.py` has the rules). Drift, a held release and
+  daily, and compares them with the latest release. Every build goes into the
+  image-digests ledger, so when an image differs from the release, the check
+  finds the commit (or, where a push run was replaced, the few commits) it
+  changed at, and that commit's classes in `release/inputs.toml` say what the
+  change means: packages, installer ISO and image definition release; build
+  tooling holds unless its PR is labelled `image-change-expected`; anything
+  else is drift. A commit that left the image as it was needs nothing, so a
+  tool bump that changes nothing is never held, whatever merged around it.
+  Main's ruleset requires a PR to be up to date with main before it merges
+  (its required status checks' "Require branches to be up to date before
+  merging"), so merges land one at a time and each usually has its own
+  build.
+  Nothing is rebuilt on a push. Drift is the daily run's to catch: it rebuilds
+  the release's tag (the Rebuild release workflow), which has to give the
+  published bytes, and builds main's head again, which has to match its first
+  build. `scripts/release-check.py` has the rules. Drift, a held release and
   a broken build each keep a GitHub issue open, labelled `drift`,
   `release-held` and `build-broken`. For now it runs in shadow mode: it only
   reports what it would do, and the Release workflow (the first and third
