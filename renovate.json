@@ -98,12 +98,13 @@
   ],
   "packageRules": [
     {
-      "description": "One PR for every RPM repository change, since the lockfiles are rewritten whole.",
+      "description": "One PR for every RPM repository change, since the lockfiles are rewritten whole. A revision is a single number that grows by thousands between metadata updates, so loose versioning reads every bump as a major increment of thousands; maxMajorIncrement 0 stops Renovate's default limit of 500 from silently dropping them all.",
       "matchDatasources": [
         "custom.rpm-repomd"
       ],
       "groupName": "RPM repositories",
-      "separateMajorMinor": false
+      "separateMajorMinor": false,
+      "maxMajorIncrement": 0
     }
   ]
 }
