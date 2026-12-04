@@ -21,6 +21,10 @@ fi
 sums=$1
 evidence=$2
 out=$3
+here=$(cd "$(dirname "$0")" && pwd)
+
+# shellcheck source=scripts/repro/snapshot-lib.sh
+source "${here}/snapshot-lib.sh"
 
 # The asset's first line is the .vhd's digest, under the name it
 # decompresses to.
@@ -51,10 +55,7 @@ out=$(cd "${out}" && pwd)
     | LC_ALL=C sort -z | xargs -0 sha256sum)
 } | LC_ALL=C sort -k2 >"${out}/files.sha256"
 
-rm -rf "${out}/evidence" "${out}/digest"
-cp -a "${work}/build-evidence" "${out}/evidence"
-rm -f "${out}/evidence/oscap_arf.xml" "${out}/evidence/oscap_report.html"
-cp -a "${work}/content-digest" "${out}/digest"
+snapshot_copy "${work}" "${out}"
 # The release's runner (scripts/repro/runner-info.sh).
 cp "${work}/runner.txt" "${out}/runner.txt"
 

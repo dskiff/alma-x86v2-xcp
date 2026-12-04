@@ -30,7 +30,9 @@ on:
   pull_request:
     # Also whatever decides which packages a build installs: the kickstarts'
     # package lists, and the CIS remediations, which install packages too.
-    # Keep in sync with LOCK_INPUTS in rpm-lock-push.yml.
+    # The same list is the guard job's is_input() below and the plan step's
+    # in rpm-lock-push.yml; scripts/tests/test_lock_inputs.py checks that
+    # the three agree.
     paths:
       - ".github/workflows/rpm-lock.yml"
       - "*.pkr.hcl"
@@ -64,7 +66,7 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       HEAD_REF: ${{ github.head_ref }}
       EVENT: ${{ github.event_name }}
-      # The matrix's images: keep in sync.
+      # The lock job's matrix images: keep in sync.
       IMAGES: alma9 alma10
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -79,8 +81,8 @@ jobs:
       - name: Is the head a lock commit?
         id: guard
         run: |
-          # This workflow's on.pull_request.paths: keep in sync, with
-          # rpm-lock-push.yml's.
+          # This workflow's on.pull_request.paths, and rpm-lock-push.yml's
+          # is_input(): scripts/tests/test_lock_inputs.py checks they agree.
           is_input() {
             case "$1" in
               .github/workflows/rpm-lock.yml | http/* | rpms/* | scripts/cis-scan.sh | scripts/rpm-lock.py) return 0 ;;
@@ -168,24 +170,20 @@ jobs:
           image: ${{ matrix.image }}
 
       - name: Unlocked build
+        id: build
         env:
-          PKR_VAR_accelerator: kvm
-          PKR_VAR_memory: "4096"
           RPM_LOCK: "0"
-        run: |
-          scripts/repro/watch-install.sh "${IMAGE}" &
-          watcher=$!
-          trap 'pkill -P "${watcher}" || true; kill "${watcher}" 2>/dev/null || true' EXIT
-          PKR_VAR_cpus="$(nproc)" ./build.sh "${IMAGE}"
+        run: scripts/repro/ci-build.sh "${IMAGE}"
 
       # Every package the build installed: the image's (packages.txt), and
       # those it installed for itself and removed again
       # (build-only-packages.txt, scripts/remove-scan-tools.sh).
       - name: Write the lockfile
+        env:
+          BUILD_DIR: ${{ steps.build.outputs.dir }}
         run: |
-          dirs=(output/alma_"${IMAGE#alma}"_*/)
           python3 scripts/rpm-lock.py lock "${IMAGE}" \
-            "${dirs[0]}build-evidence/packages.txt" "${dirs[0]}build-evidence/build-only-packages.txt"
+            "${BUILD_DIR}/build-evidence/packages.txt" "${BUILD_DIR}/build-evidence/build-only-packages.txt"
           git diff --stat
 
       - name: Upload the lockfile

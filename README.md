@@ -31,6 +31,11 @@ This repo is licensed under MIT, though, and the resulting image is licensed und
 PKR_VAR_accelerator=kvm ./build.sh alma9   # on an x86 Linux host with /dev/kvm
 ```
 
+Every CI workflow that builds an image does it through
+`scripts/repro/ci-build.sh`: KVM, every vCPU, 4 GiB, and a watcher that
+copies the installer's console into the job log and stops the build at once
+if the install fails.
+
 Build inside `devbox shell` (or with direnv, through `.envrc`): it gives
 Packer, QEMU and, on Linux, xfsprogs and LVM at the versions `devbox.json`
 pins. CI fetches the very same builds of QEMU, xfsprogs and LVM, the Nix store

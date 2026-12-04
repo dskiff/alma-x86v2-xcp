@@ -12,6 +12,8 @@
 #                   rule's result)
 #   digest/         the content digest: its layout files and a manifest of
 #                   every filesystem (see scripts/image-digest.sh)
+#   runner.txt      this host's details (runner-info.sh), to tell runners
+#                   apart in a report
 #
 # It needs no root, and the snapshot is a few tens of MB: CI uploads it from
 # each build's runner.
@@ -24,6 +26,10 @@ if [[ $# -ne 2 || ! -d "$1" ]]; then
 fi
 build_dir=$(cd "$1" && pwd)
 out=$2
+here=$(cd "$(dirname "$0")" && pwd)
+
+# shellcheck source=scripts/repro/snapshot-lib.sh
+source "${here}/snapshot-lib.sh"
 
 shopt -s nullglob
 disks=("${build_dir}"/*.vhd)
@@ -41,12 +47,7 @@ out=$(cd "${out}" && pwd)
 
 (cd "${build_dir}" && find . -type f \( -name '*.vhd' -o -name SHA256SUMS -o -path './build-evidence/*' \) -print0 \
   | LC_ALL=C sort -z | xargs -0 sha256sum) >"${out}/files.sha256"
-if [[ -d "${build_dir}/build-evidence" ]]; then
-  rm -rf "${out}/evidence"
-  cp -a "${build_dir}/build-evidence" "${out}/evidence"
-  rm -f "${out}/evidence/oscap_arf.xml" "${out}/evidence/oscap_report.html"
-fi
-rm -rf "${out}/digest"
-cp -a "${build_dir}/content-digest" "${out}/digest"
+snapshot_copy "${build_dir}" "${out}"
+"${here}/runner-info.sh" "${out}/runner.txt"
 
 echo "Snapshot of ${build_dir} written to ${out}"
