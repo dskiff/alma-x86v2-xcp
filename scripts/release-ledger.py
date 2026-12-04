@@ -15,14 +15,16 @@ Usage:
       One entry per image of a published release (scripts/release-json.py).
       Fails unless the release is that tag, of that commit.
   release-ledger.py fetch OUT
-      Writes the ledger as it is on GitHub to OUT. Before the first release
-      creates the branch, the ledger is empty: OUT is an empty file. Any other
-      failure to read it fails. Needs GH_TOKEN (contents: read) and GH_REPO.
+      Writes the ledger as it is on GitHub to OUT, byte for byte. Before the
+      first release creates the branch, the ledger is empty: OUT is an empty
+      file. Any other failure to read it fails, including a repository the
+      token can't see. Needs contents: read and GH_REPO.
   release-ledger.py append ENTRIES
       Appends the entries to the ledger on GitHub, creating the branch the
-      first time. Needs GH_TOKEN (contents: write) and GH_REPO (owner/name).
+      first time. Needs contents: write and GH_REPO (owner/name).
 
-Both talk to GitHub through gh api (release_common's client).
+Both talk to GitHub through gh api (release_common's client), so gh finds the
+token: GH_TOKEN in the workflows, or a gh auth login session by hand.
 
 An entry, one line in the file:
   {"schema": 1, "kind": "build", "commit": "<sha>", "image": "alma9",
@@ -57,9 +59,8 @@ import re
 import sys
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
-from release_common import RAW, fail, gh_call
+from release_common import RAW, fail, gh, gh_call, gh_exists
 
 BRANCH = "image-digests"
 FILE = "ledger.jsonl"
@@ -209,52 +210,33 @@ def dump(entries: list[dict[str, object]]) -> str:
     return "".join(json.dumps(e, separators=(",", ":")) + "\n" for e in entries)
 
 
-class GitHub:
-    """GitHub's REST API for one repository, through gh api."""
-
-    def __init__(self, repo: str) -> None:
-        self.base = f"repos/{repo}"
-
-    def call(self, method: str, path: str, body: object = None) -> tuple[int, object]:
-        try:
-            return gh_call(method, self.base + path, body)
-        except RuntimeError as e:
-            fail(str(e))
-
-    def ok(self, method: str, path: str, body: object = None) -> object:
-        status, data = self.call(method, path, body)
-        if status >= 300:
-            fail(f"{method} {path}: HTTP {status}: {data}")
-        return data
-
-    def text(self, path: str) -> tuple[int, object]:
-        """A file's contents (RAW), as (status, text or the error's body)."""
-        try:
-            return gh_call("GET", self.base + path, text=True, accept=RAW)
-        except RuntimeError as e:
-            fail(str(e))
-
-
-def repo() -> GitHub:
-    if not os.environ.get("GH_TOKEN"):
-        fail("set GH_TOKEN")
-    return GitHub(os.environ.get("GH_REPO") or fail("set GH_REPO"))
+def repo() -> str:
+    """The API path of GH_REPO, the repository whose ledger this is."""
+    return f"repos/{os.environ.get('GH_REPO') or fail('set GH_REPO')}"
 
 
 def fetch(out: str) -> None:
-    status, data = repo().text(f"/contents/{FILE}?ref={BRANCH}")
+    where = f"{BRANCH}:{FILE}"
+    status, data = gh_call("GET", f"{repo()}/contents/{FILE}?ref={BRANCH}", text=True, accept=RAW)
     if status == 404:
-        # No branch yet (no release has written it), or no file on it.
+        # No branch yet (before the first release), or no file on it. But a
+        # private repository is a 404 too to a token that can't see it, or a
+        # mistyped GH_REPO: only a repository this token can read makes the
+        # 404 an empty ledger.
+        if not gh_exists(repo()):
+            fail(f"GET {where}: HTTP 404, and {repo()} itself is a 404: check GH_REPO and the token's access")
         text = ""
-        print(f"There's no {BRANCH}:{FILE} yet; the ledger is empty", file=sys.stderr)
+        print(f"There's no {where} yet; the ledger is empty", file=sys.stderr)
     elif status >= 300:
-        fail(f"GET {BRANCH}:{FILE}: HTTP {status}: {data}")
+        fail(f"GET {where}: HTTP {status}: {data}")
     else:
-        text = str(data)
+        text = data
         # Not parsed here: the reader judges a ledger that doesn't parse.
         lines = text.count("\n")
-        print(f"The ledger has {lines} entries", file=sys.stderr)
-    Path(out).write_text(text, encoding="utf-8")
+        print(f"{where} has {lines} lines", file=sys.stderr)
+    # Byte for byte as GitHub has it: no newline translation.
+    with open(out, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
 
 
 # What makes two entries the same build record: a re-run of the same job
@@ -266,20 +248,20 @@ def key(entry: dict[str, object]) -> tuple[object, ...]:
     return tuple(entry.get(k) for k in KEY)
 
 
-def append_once(gh: GitHub, entries: list[dict[str, object]]) -> bool:
+def append_once(repo: str, entries: list[dict[str, object]]) -> bool:
     """Appends once; False when the branch moved in between and it should start again."""
-    status, ref = gh.call("GET", f"/git/ref/heads/{BRANCH}")
+    status, ref = gh_call("GET", f"{repo}/git/ref/heads/{BRANCH}")
     if status == 404:
         head = None
         old = ""
         files = {"README.md": README}
-    elif status == 200:
+    elif status < 300:
         head = ref["object"]["sha"]
-        commit = gh.ok("GET", f"/git/commits/{head}")
-        tree = gh.ok("GET", f"/git/trees/{commit['tree']['sha']}")
+        commit = gh("GET", f"{repo}/git/commits/{head}")
+        tree = gh("GET", f"{repo}/git/trees/{commit['tree']['sha']}")
         blobs = [t for t in tree["tree"] if t["path"] == FILE and t["type"] == "blob"]
         if blobs:
-            blob = gh.ok("GET", f"/git/blobs/{blobs[0]['sha']}")
+            blob = gh("GET", f"{repo}/git/blobs/{blobs[0]['sha']}")
             old = base64.b64decode(blob["content"]).decode()
         else:
             old = ""
@@ -294,9 +276,9 @@ def append_once(gh: GitHub, entries: list[dict[str, object]]) -> bool:
         return True
     new = dump(entries)
     files[FILE] = old + new
-    tree = gh.ok(
+    tree = gh(
         "POST",
-        "/git/trees",
+        f"{repo}/git/trees",
         {
             **({"base_tree": commit["tree"]["sha"]} if head else {}),
             "tree": [{"path": p, "mode": "100644", "type": "blob", "content": c} for p, c in files.items()],
@@ -307,12 +289,12 @@ def append_once(gh: GitHub, entries: list[dict[str, object]]) -> bool:
         f"{e['image']} {str(e['commit'])[:12]} {e['source']} {e.get('tag') or ''}".rstrip() + "\n" for e in entries
     )
     parents = [head] if head else []
-    created = gh.ok("POST", "/git/commits", {"message": message, "tree": tree["sha"], "parents": parents})
+    created = gh("POST", f"{repo}/git/commits", {"message": message, "tree": tree["sha"], "parents": parents})
 
     if head is None:
-        status, data = gh.call("POST", "/git/refs", {"ref": f"refs/heads/{BRANCH}", "sha": created["sha"]})
+        status, data = gh_call("POST", f"{repo}/git/refs", {"ref": f"refs/heads/{BRANCH}", "sha": created["sha"]})
     else:
-        status, data = gh.call("PATCH", f"/git/refs/heads/{BRANCH}", {"sha": created["sha"], "force": False})
+        status, data = gh_call("PATCH", f"{repo}/git/refs/heads/{BRANCH}", {"sha": created["sha"], "force": False})
     if status < 300:
         print(f"Appended {count} entries to {BRANCH}:{FILE} in {created['sha']}")
         return True
@@ -339,9 +321,8 @@ def append(path: str) -> None:
     if not new.strip():
         fail(f"{path} has no entries")
     entries = parse_ledger(new, path)
-    gh = repo()
     for attempt in range(5):
-        if append_once(gh, entries):
+        if append_once(repo(), entries):
             return
         time.sleep(2 + 3 * attempt)
     fail(f"gave up appending after 5 attempts: {BRANCH} kept moving")
@@ -360,12 +341,15 @@ def main() -> None:
     a.add_argument("entries")
     args = p.parse_args()
 
-    if args.cmd == "from-release":
-        sys.stdout.write(dump(from_release(args.release_json, args.tag, args.commit)))
-    elif args.cmd == "fetch":
-        fetch(args.out)
-    else:
-        append(args.entries)
+    try:
+        if args.cmd == "from-release":
+            sys.stdout.write(dump(from_release(args.release_json, args.tag, args.commit)))
+        elif args.cmd == "fetch":
+            fetch(args.out)
+        else:
+            append(args.entries)
+    except RuntimeError as e:  # release_common's GitHub client
+        fail(str(e))
 
 
 if __name__ == "__main__":

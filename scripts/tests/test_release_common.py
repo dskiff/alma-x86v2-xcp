@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import contextlib
 import io
-import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import release_common as common  # noqa: E402
@@ -69,61 +70,90 @@ class ParseRunnerTest(unittest.TestCase):
         self.assertEqual(common.parse_runner(text), {"image_os": "ubuntu26", "qemu": "10.1: extra"})
 
 
+def response(status: int, body: bytes = b"", reason: str = "X") -> bytes:
+    """gh api --include's stdout (gh 2.89.0): an LF status line, CRLF headers."""
+    return f"HTTP/1.1 {status} {reason}\nContent-Type: application/json\r\n\r\n".encode() + body
+
+
 class GhTest(unittest.TestCase):
-    """The gh api client, against a stand-in gh that answers what GH_FAKE says."""
+    """gh_call and its wrappers, with subprocess.run mocked: gh_call is a
+    function of what gh prints."""
 
-    def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
-        gh = self.dir / "gh"
-        # $GH_FAKE is "<exit> <stdout> <stderr>"; it saves its arguments and stdin.
-        gh.write_text(
-            "#!/bin/sh\n"
-            'printf "%s\\n" "$@" >"$(dirname "$0")/args"\n'
-            'case "$*" in *--input*) cat >"$(dirname "$0")/stdin" ;; esac\n'
-            "set -- $GH_FAKE\n"
-            'printf "%s" "$2"\n'
-            'printf "%s" "$3" | tr _ " " >&2\n'
-            'exit "$1"\n'
+    def gh(self, stdout: bytes = b"", stderr: bytes = b"", returncode: int = 0, raises: Exception | None = None):
+        def run(cmd, **kwargs):
+            self.cmd, self.kwargs = cmd, kwargs
+            if raises:
+                raise raises
+            return subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
+
+        return mock.patch("release_common.subprocess.run", side_effect=run)
+
+    def test_success_with_its_real_status(self):
+        with self.gh(response(201, b'{"sha":"x"}')):
+            self.assertEqual(common.gh_call("POST", "repos/o/r/git/trees", {"b": 2}), (201, {"sha": "x"}))
+        self.assertEqual(
+            self.cmd, ["gh", "api", "--include", "--method", "POST", "repos/o/r/git/trees", "--input", "-"]
         )
-        gh.chmod(0o755)
-        self.old_path = os.environ["PATH"]
-        os.environ["PATH"] = f"{self.dir}{os.pathsep}{self.old_path}"
+        self.assertEqual(self.kwargs["input"], b'{"b": 2}')
+        self.assertEqual(self.kwargs["timeout"], common.GH_TIMEOUT)
 
-    def tearDown(self):
-        os.environ["PATH"] = self.old_path
-        os.environ.pop("GH_FAKE", None)
+    def test_no_body_and_no_stdin(self):
+        with self.gh(response(204)):
+            self.assertEqual(common.gh_call("DELETE", "x"), (204, None))
+        self.assertIs(self.kwargs["stdin"], subprocess.DEVNULL)
+        self.assertNotIn("input", self.kwargs)
 
-    def fake(self, status: int, stdout: str, stderr: str = "") -> None:
-        os.environ["GH_FAKE"] = f"{status} {stdout or '-'} {stderr or '-'}"
+    def test_error_with_a_message(self):
+        out = response(404, b'{"message":"Not Found","status":"404"}', "Not Found")
+        with self.gh(out, b"gh: Not Found (HTTP 404)\n", 1):
+            self.assertEqual(common.gh_call("GET", "x"), (404, {"message": "Not Found", "status": "404"}))
+            self.assertFalse(common.gh_exists("x"))
+            self.assertEqual(common.gh_text("x"), "")
+            with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
+                common.gh("GET", "x")
 
-    def test_success(self):
-        self.fake(0, '{"a":1}')
-        self.assertEqual(common.gh_call("POST", "repos/o/r/x", {"b": 2}), (200, {"a": 1}))
-        args = (self.dir / "args").read_text().split("\n")
-        self.assertEqual(args[:6], ["api", "--method", "POST", "repos/o/r/x", "--input", "-"])
-        self.assertEqual((self.dir / "stdin").read_text(), '{"b": 2}')
+    def test_error_without_a_message(self):
+        """gh prints a bare "gh: HTTP 502" for a body that isn't JSON with a message."""
+        with self.gh(response(502, b"<html>Bad gateway</html>\n"), b"gh: HTTP 502\n", 1):
+            self.assertEqual(common.gh_call("GET", "x"), (502, "<html>Bad gateway</html>"))
+            with self.assertRaisesRegex(RuntimeError, "HTTP 502"):
+                common.gh_exists("x")
+        with self.gh(response(404, b'{"documentation_url":"u"}'), b"gh: HTTP 404\n", 1):
+            self.assertFalse(common.gh_exists("x"))
 
-    def test_http_error(self):
-        self.fake(1, '{"message":"Not_Found"}', "gh:_Not_Found_(HTTP_404)")
-        self.assertEqual(common.gh_call("GET", "x"), (404, {"message": "Not_Found"}))
-        self.assertFalse(common.gh_exists("x"))
-        self.assertEqual(common.gh_text("x"), "")
-        with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
-            common.gh("GET", "x")
-
-    def test_failure_without_a_status(self):
-        self.fake(1, "", "error_connecting_to_api.github.com")
-        with self.assertRaisesRegex(RuntimeError, "error connecting"):
+    def test_a_message_that_looks_like_a_status_is_not_one(self):
+        msg = b"gh: proxy said (HTTP 404)\n"
+        with self.gh(b"", msg, 1), self.assertRaisesRegex(RuntimeError, "proxy said"):
             common.gh_call("GET", "x")
-        with self.assertRaises(RuntimeError):
-            common.gh_exists("x")
-        self.assertEqual(common.gh_text("x"), "")
 
-    def test_text(self):
-        self.fake(0, "line")
-        self.assertEqual(common.gh_call("GET", "x", text=True, accept=common.RAW), (200, "line"))
-        self.assertIn(f"Accept: {common.RAW}", (self.dir / "args").read_text())
-        self.assertEqual(common.gh_text("x"), "line")
+    def test_no_response(self):
+        with self.gh(b"", b"error connecting to api.github.com\n", 1):
+            with self.assertRaisesRegex(RuntimeError, "error connecting"):
+                common.gh_call("GET", "x")
+            with self.assertRaises(RuntimeError):
+                common.gh_exists("x")
+            self.assertEqual(common.gh_text("x"), "")
+        timeout = subprocess.TimeoutExpired("gh", 60)
+        with self.gh(raises=timeout), self.assertRaisesRegex(RuntimeError, "no answer in"):
+            common.gh_call("GET", "x")
+        with self.gh(raises=FileNotFoundError("gh")), self.assertRaises(RuntimeError):
+            common.gh_call("GET", "x")
+
+    def test_a_successful_body_that_is_not_json(self):
+        with self.gh(response(200, b"<html>")), self.assertRaisesRegex(RuntimeError, "isn't JSON"):
+            common.gh_call("GET", "x")
+
+    def test_text_is_byte_faithful(self):
+        with self.gh(response(200, b"a\r\nb\rc\n\n")):
+            self.assertEqual(common.gh_call("GET", "x", text=True, accept=common.RAW), (200, "a\r\nb\rc\n\n"))
+        self.assertEqual(self.cmd[-2:], ["-H", f"Accept: {common.RAW}"])
+
+    def test_text_that_is_not_utf8(self):
+        with self.gh(response(200, b"ok \xff\n")):
+            with self.assertRaisesRegex(RuntimeError, "isn't UTF-8"):
+                common.gh_call("GET", "x", text=True)
+            # gh_text is best-effort: a job's log with a stray byte still reads.
+            self.assertEqual(common.gh_text("x"), "ok \ufffd\n")
 
 
 if __name__ == "__main__":

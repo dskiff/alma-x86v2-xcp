@@ -34,7 +34,9 @@ def snapshot(root: Path, vhd: str, digest: str) -> Path:
 
 class Compare(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
 
     def run_script(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True)
@@ -69,23 +71,57 @@ class Compare(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
         self.assertEqual(p.stderr.strip(), "compare.py: the VHDs aren't byte for byte identical")
 
-    def test_summary_is_cut_to_fit(self):
+    def test_a_damaged_snapshot_is_an_error_and_keeps_the_partial_report(self):
+        a = snapshot(self.dir / "a", A, B)
+        b = snapshot(self.dir / "b", A, B)
+        (b / "files.sha256").write_text("garbage\n")
         summary = self.dir / "summary.md"
-        summary.write_text("x" * 100)
-        lines = ["# Report", "```diff"] + [f"-line {n}" for n in range(500)] + ["```", "end"]
-        report = "\n".join(lines) + "\n"
+        p = self.run_script("--check", "--summary", str(summary), str(a), str(b))
+        self.assertEqual(p.returncode, 2, "couldn't compare, which isn't 'differs' (1)")
+        self.assertIn("bad line 'garbage'", p.stderr)
+        self.assertIn("## Content digest", p.stdout)
+        self.assertIn("## Build output files", p.stdout)
+        self.assertEqual(summary.read_text(), p.stdout)
+
+    def test_bad_arguments_are_an_error(self):
+        self.assertEqual(self.run_script("--check", "only-one").returncode, 2)
+
+    def append(self, used: int, markdown: str, limit: int) -> str:
+        """What append_summary adds to a summary already `used` bytes long."""
+        summary = self.dir / "summary.md"
+        summary.write_text("x" * used)
         old = compare.SUMMARY_LIMIT
-        compare.SUMMARY_LIMIT = 100 + 1000
+        compare.SUMMARY_LIMIT = limit
         try:
-            compare.append_summary(str(summary), report)
+            compare.append_summary(str(summary), markdown)
         finally:
             compare.SUMMARY_LIMIT = old
-        text = summary.read_text()
-        added = text[100:]
-        self.assertTrue(report.startswith(added.split("```\n\n_The report")[0]))
-        self.assertLessEqual(len(added.encode()) - len(compare.CUT_NOTE) - 4, 1000)
-        self.assertTrue(added.endswith("```\n" + compare.CUT_NOTE), "closes the open code block")
-        self.assertNotIn("end\n", added)
+        return summary.read_text()[used:]
+
+    def test_summary_that_fits(self):
+        report = "# Report\nline\n"
+        self.assertEqual(self.append(10, report, 10 + len(report)), report, "exactly fits: not cut")
+
+    def test_summary_cut_inside_a_code_block(self):
+        lines = ["# Report", "```diff"] + [f"-line {n}" for n in range(500)] + ["```", "end"]
+        report = "\n".join(lines) + "\n"
+        added = self.append(100, report, 1100)
+        kept = added.removesuffix("```\n" + compare.CUT_NOTE)
+        self.assertNotEqual(kept, added, "closes the open code block, then the note")
+        self.assertTrue(report.startswith(kept) and kept.endswith("\n"), "cut at a line boundary")
+        self.assertLessEqual(len(kept.encode()), 1000)
+        self.assertGreater(len(kept.encode()), 1000 - len("-line 499\n"))
+
+    def test_summary_cut_outside_a_code_block(self):
+        report = "".join(f"- `path/{n}` \u00e9\n" for n in range(200))
+        added = self.append(0, report, 500)
+        kept = added.removesuffix(compare.CUT_NOTE)
+        self.assertNotEqual(kept, added)
+        self.assertNotIn("```", added, "no fence when none is open")
+        self.assertTrue(report.startswith(kept))
+
+    def test_summary_already_full(self):
+        self.assertEqual(self.append(600, "# Report\n", 500), compare.CUT_NOTE)
 
 
 if __name__ == "__main__":

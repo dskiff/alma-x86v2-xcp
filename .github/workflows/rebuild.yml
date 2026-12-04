@@ -205,19 +205,20 @@ jobs:
             echo '```'
             echo
           } >> "$GITHUB_STEP_SUMMARY"
-          # compare.py prints what differs (VHD bytes, content digest) to
-          # stderr; the annotation repeats it.
+          # 1 is "differs" (compare.py's last log line says what); anything
+          # else is a comparison that wasn't made, which fails even when
+          # report-only: it's no verdict for the caller to judge.
           status=0
           python3 tools/scripts/repro/compare.py --check --summary "$GITHUB_STEP_SUMMARY" \
-            "${snapshots}/release" "${snapshots}/rebuild" 2>"${RUNNER_TEMP}/verdict.txt" || status=$?
-          cat "${RUNNER_TEMP}/verdict.txt" >&2
-          if (( status != 0 )) && [[ "${REPORT_ONLY}" == true ]]; then
+            "${snapshots}/release" "${snapshots}/rebuild" || status=$?
+          if (( status == 1 )) && [[ "${REPORT_ONLY}" == true ]]; then
             echo "::notice::Today's rebuild of ${IMAGE} differs from ${TAG}; the caller judges it"
             exit 0
           fi
-          if (( status != 0 )); then
-            verdict="$(tail -n 1 "${RUNNER_TEMP}/verdict.txt")"
-            echo "::error::Today's rebuild of ${IMAGE} differs from ${TAG} (${verdict}); the report lists what differs"
+          if (( status == 1 )); then
+            echo "::error::Today's rebuild of ${IMAGE} differs from ${TAG}; the report lists what differs"
+          elif (( status != 0 )); then
+            echo "::error::Couldn't compare today's rebuild of ${IMAGE} with ${TAG}; the log says why"
           fi
           exit "${status}"
 

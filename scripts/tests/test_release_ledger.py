@@ -86,7 +86,9 @@ class Validate(unittest.TestCase):
 
 class FromRelease(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
         self.path = self.dir / "release.json"
         self.path.write_text(
             json.dumps(
@@ -140,15 +142,12 @@ class Moved(unittest.TestCase):
         self.assertFalse(rl.moved(403, {"message": "Resource not accessible by integration"}))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # A stand-in for gh on PATH: answers gh api calls from GitHub's Git database
-# and contents APIs, for one repository, out of a JSON state file. Errors come
-# back the way gh reports them: the body on stdout, "gh: <message> (HTTP
-# <status>)" on stderr, exit 1. So append and fetch run end to end, through
-# release_common's client, the way they do against GitHub.
+# and contents APIs, for one repository, out of a JSON state file. It answers
+# the way gh 2.89.0 does with --include, checked against GitHub: the status
+# line, headers and body on stdout, errors too, and for an error also
+# "gh: <message> (HTTP <status>)" on stderr and exit 1. So append and fetch
+# run end to end, through release_common's client, as they do against GitHub.
 FAKE_GH = r"""
 import base64, hashlib, json, os, sys
 
@@ -162,7 +161,9 @@ method, path, accept, body = "GET", None, None, None
 i = 0
 while i < len(args):
     a = args[i]
-    if a == "--method":
+    if a == "--include":
+        i += 1
+    elif a == "--method":
         method = args[i + 1]; i += 2
     elif a == "-H":
         accept = args[i + 1]; i += 2
@@ -171,9 +172,6 @@ while i < len(args):
     else:
         path = a; i += 1
 st["calls"].append([method, path])
-prefix = "repos/owner/repo/"
-assert path.startswith(prefix), path
-path = path[len(prefix):]
 
 
 def save():
@@ -181,11 +179,12 @@ def save():
         json.dump(st, f)
 
 
-def answer(data, status=200, message=""):
+def answer(data, status=200, message="", raw=None):
     save()
-    print(json.dumps(data))
+    body = raw if raw is not None else json.dumps(data)
+    sys.stdout.write(f"HTTP/1.1 {status} X\nContent-Type: application/json\r\n\r\n{body}")
     if status >= 300:
-        print(f"gh: {message} (HTTP {status})", file=sys.stderr)
+        print(f"gh: {message} (HTTP {status})" if message else f"gh: HTTP {status}", file=sys.stderr)
         sys.exit(1)
     sys.exit(0)
 
@@ -216,6 +215,15 @@ def commit(parent, files):
     return s
 
 
+if st["hidden"] or not path.startswith("repos/owner/repo"):
+    # A private repository the token can't see is a 404, like a missing one.
+    answer({"message": "Not Found"}, 404, "Not Found")
+if st["bad_gateway"]:
+    answer(None, 502, raw="<html>502 Bad Gateway</html>\n")
+if path == "repos/owner/repo":
+    answer({"full_name": "owner/repo"})
+path = path[len("repos/owner/repo/"):]
+
 ref = "heads/image-digests"
 head = st["refs"].get(ref)
 not_found = {"message": "Not Found", "status": "404"}
@@ -225,7 +233,7 @@ if path == "contents/ledger.jsonl?ref=image-digests":
     text = tree_file(st["commits"][head]["tree"], "ledger.jsonl") if head else None
     if text is None:
         answer(not_found, 404, "Not Found")
-    save(); sys.stdout.write(text); sys.exit(0)
+    answer(None, raw=text)
 if path == "git/ref/" + ref:
     if not head:
         answer(not_found, 404, "Not Found")
@@ -254,14 +262,14 @@ if path == "git/commits" and method == "POST":
     s = sha([c, len(st["commits"])]); st["commits"][s] = c
     answer({"sha": s}, 201)
 if method in ("POST", "PATCH") and (path == "git/refs" or path == "git/refs/" + ref):
-    if st["ruleset"]:
-        answer({"message": "Repository rule violations found\n\nCannot update this protected ref."}, 422, "Rule")
     if st["race"]:
         # Another run appends between this one's read and its update.
         st["race"] -= 1
         line = st["race_line"]
         old = tree_file(st["commits"][head]["tree"], "ledger.jsonl") if head else None
         head = st["refs"][ref] = commit(head, {"ledger.jsonl": (old or "") + line})
+    if st["ruleset"]:
+        answer({"message": "Repository rule violations found\n\nCannot update this protected ref."}, 422, "Rule")
     if method == "POST":
         if head:
             answer({"message": "Reference already exists"}, 422, "Reference already exists")
@@ -280,7 +288,10 @@ class FakeGitHub(unittest.TestCase):
     """append and fetch, end to end against FAKE_GH."""
 
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.entries_made = 0
         bin_dir = self.dir / "bin"
         bin_dir.mkdir()
         gh = bin_dir / "gh"
@@ -288,7 +299,17 @@ class FakeGitHub(unittest.TestCase):
         gh.chmod(0o755)
         self.state = self.dir / "state.json"
         self.write_state(
-            {"refs": {}, "commits": {}, "trees": {}, "blobs": {}, "calls": [], "ruleset": False, "race": 0}
+            {
+                "refs": {},
+                "commits": {},
+                "trees": {},
+                "blobs": {},
+                "calls": [],
+                "ruleset": False,
+                "race": 0,
+                "hidden": False,
+                "bad_gateway": False,
+            }
         )
         self.env = {
             **os.environ,
@@ -308,7 +329,8 @@ class FakeGitHub(unittest.TestCase):
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=self.env)
 
     def entries_file(self, *entries: dict[str, object]) -> str:
-        path = self.dir / f"entries-{len(list(self.dir.iterdir()))}.jsonl"
+        self.entries_made += 1
+        path = self.dir / f"entries-{self.entries_made}.jsonl"
         path.write_text(rl.dump(list(entries)))
         return str(path)
 
@@ -316,7 +338,7 @@ class FakeGitHub(unittest.TestCase):
         out = self.dir / "ledger.jsonl"
         p = self.run_script("fetch", str(out))
         self.assertEqual(p.returncode, 0, p.stderr)
-        return out.read_text()
+        return out.read_bytes().decode()  # read_text would turn \r\n into \n
 
     def files_on_branch(self) -> list[str]:
         st = self.read_state()
@@ -380,19 +402,44 @@ class FakeGitHub(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
         self.assertIn("image-digests:ledger.jsonl:2", p.stderr)
 
-    def test_other_failures_fail_fetch(self):
-        env = {**self.env, "PATH": f"{self.dir / 'nothing'}{os.pathsep}/usr/bin:/bin"}
-        (self.dir / "nothing").mkdir()
-        (self.dir / "nothing" / "gh").write_text("#!/bin/sh\necho 'gh: Server Error (HTTP 502)' >&2\nexit 1\n")
-        (self.dir / "nothing" / "gh").chmod(0o755)
+    def set_state(self, **changes: object) -> None:
+        st = self.read_state()
+        st.update(changes)
+        self.write_state(st)
+
+    def test_a_bad_gateway_fails_fetch_and_append(self):
+        """A real 502 has an HTML body, so gh prints a bare "gh: HTTP 502"."""
+        self.set_state(bad_gateway=True)
         out = self.dir / "ledger.jsonl"
-        p = subprocess.run([sys.executable, str(SCRIPT), "fetch", str(out)], capture_output=True, text=True, env=env)
+        p = self.run_script("fetch", str(out))
         self.assertEqual(p.returncode, 1)
         self.assertIn("HTTP 502", p.stderr)
         self.assertFalse(out.exists())
+        p = self.run_script("append", self.entries_file(entry()))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("HTTP 502", p.stderr)
 
-    def test_needs_a_token(self):
-        self.env.pop("GH_TOKEN")
+    def test_a_repository_the_token_cannot_see_is_not_an_empty_ledger(self):
+        self.set_state(hidden=True)
+        out = self.dir / "ledger.jsonl"
+        p = self.run_script("fetch", str(out))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("check GH_REPO", p.stderr)
+        self.assertFalse(out.exists())
+
+    def test_fetch_is_byte_for_byte(self):
+        self.assertEqual(self.run_script("append", self.entries_file(entry())).returncode, 0)
+        # Another writer's line, with a CRLF, lands as this append is refused.
+        self.set_state(race=1, race_line="crlf\r\n", ruleset=True)
+        self.run_script("append", self.entries_file(entry(source="check", tag=None)))
+        self.assertEqual(self.ledger(), rl.dump([entry()]) + "crlf\r\n")
+
+    def test_needs_a_repository(self):
+        self.env.pop("GH_REPO")
         p = self.run_script("fetch", str(self.dir / "out"))
         self.assertEqual(p.returncode, 1)
-        self.assertIn("GH_TOKEN", p.stderr)
+        self.assertIn("GH_REPO", p.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

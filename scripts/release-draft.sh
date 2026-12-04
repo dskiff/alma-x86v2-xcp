@@ -132,7 +132,7 @@ fi
 if [[ "${PRERELEASE}" == false ]]; then
   latest=$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" \
     --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' |
-    { grep -E '^v0\.[1-9][0-9]{7}\.(0|[1-9][0-9]*)$' || true; } | sort -t. -k2,2n -k3,3n | tail -n 1)
+    scripts/release-version.sh latest)
   if [[ "${latest}" != "${base}" ]]; then
     echo "::error::${latest} was published after this run planned against ${base:-no release}; start a new run rather than re-running this one"
     exit 1

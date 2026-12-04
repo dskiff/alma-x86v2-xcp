@@ -60,8 +60,8 @@ release_ledger = load("release_ledger", HERE.parent / "release-ledger.py")
 
 
 def read_ledger(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
+    """The ledger's entries. An empty file (release-ledger.py fetch's answer
+    before the first release) is an empty ledger; a missing one is an error."""
     return release_ledger.parse_ledger(path.read_text(encoding="utf-8"), str(path))
 
 
@@ -262,7 +262,12 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     p.add_argument("--repo", type=Path, default=Path.cwd())
     p.add_argument("--snapshots", type=Path, required=True, help="directory with repro-<image>-a snapshots")
-    p.add_argument("--ledger", type=Path, required=True, help="ledger.jsonl (a missing file is an empty ledger)")
+    p.add_argument(
+        "--ledger",
+        type=Path,
+        required=True,
+        help="ledger.jsonl, from release-ledger.py fetch (empty before the first release)",
+    )
     p.add_argument("--labelled", action="store_true", help=f"the PR has the {LABEL} label")
     p.add_argument("--no-enforce", action="store_true", help="never exit 1 (no PR to label)")
     p.add_argument("--summary", type=Path, help="append a Markdown summary to this file")
