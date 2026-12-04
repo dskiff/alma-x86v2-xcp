@@ -8,12 +8,13 @@ name: Rebuild release
 # before devbox.json pinned them, Ubuntu's QEMU, xfsprogs and LVM) as it has
 # since been updated, or on upstream still serving the locked packages.
 #
-# Weekly, against the latest full release; or by hand, against any release.
-# The Release check workflow also calls it daily, as its drift check: a
-# release that no longer rebuilds to its bytes means the runner or upstream
-# moved. It reads each image's rebuild snapshot (rebuild-<image>/rebuild/)
-# and judges it itself, so it calls this with report-only: a rebuild that
-# differs is evidence there, not a failure.
+# Daily, against the latest full release, through the Release check
+# workflow, as its drift check: a release that no longer rebuilds to its bytes
+# means the runner or upstream moved, and it keeps one drift issue open about
+# it. It reads each image's snapshots (rebuild-<image>/release/ and
+# rebuild/) and judges them itself, so it calls this with report-only: a
+# rebuild that differs is evidence there, not a failure. By hand, against
+# any release, it fails when the rebuild differs.
 # The release's own assets are the reference: its .SHA256SUMS (the .vhd's
 # digest) and .evidence.tar.gz (the content digest and its manifests), so
 # scripts/repro/compare.py can say which paths differ when the bytes do.
@@ -24,10 +25,6 @@ name: Rebuild release
 # (scripts/repack-xfs.sh) and have no content digest: they don't reproduce.
 
 on:
-  # Thursdays: three days after the first and third Monday's releases, and in
-  # the weeks between, a re-check of the same release.
-  schedule:
-    - cron: "23 8 * * 4"
   workflow_dispatch:
     inputs:
       tag:
