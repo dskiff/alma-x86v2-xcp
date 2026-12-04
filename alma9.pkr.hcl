@@ -21,6 +21,8 @@ source "qemu" "alma9" {
     "<up><wait>",
     "<tab><wait>",
     "<spacebar>",
+    # For the build's serial.log only: the %post in
+    # http/storage.ks.pkrtpl keeps it out of the image.
     "console=ttyS0,115200",
     "<spacebar>",
     "rd.multipath=0 rd.iscsi=0 rd.znet=0 rd.fcoe=0 net.ifnames=0",
@@ -111,6 +113,12 @@ YAML
   provisioner "shell" {
     execute_command = "{{ .Vars }} sudo -E bash '{{ .Path }}'"
     script          = "${path.root}/scripts/check-sshd.sh"
+  }
+
+  # After the CIS scan, which edits the kernel command line too.
+  provisioner "shell" {
+    execute_command = "{{ .Vars }} sudo -E bash '{{ .Path }}'"
+    script          = "${path.root}/scripts/check-console.sh"
   }
 
   # After the CIS scan, which can install packages too.

@@ -12,6 +12,7 @@
 ignoredisk --only-use=sda
 # No console=ttyS0: on Xen it delays boot by seconds per secondary vCPU.
 # https://xcp-ng.org/forum/topic/12419/ubuntu-cloud-images-on-xcp-ng-8.3-uefi-15s-per-secondary-vcpu-at-boot-caused-by-console-ttys0
+# --append alone doesn't keep it out: see the %post at the end of this file.
 bootloader --timeout=3 --location=mbr --boot-drive=sda --append="console=tty0 no_timer_check net.ifnames=0"
 
 part /boot --onpart=sda2 --noformat
@@ -133,4 +134,25 @@ for lv in opt var logs auditlogs home; do
 done
 mkswap -U "$(fsuuid swap)" /dev/vg0/swap
 blkid
+%end
+
+%post --erroronfail --interpreter=/bin/bash
+set -eux -o pipefail
+
+# The installer boots with console=ttyS0 (the boot command in alma*.pkr.hcl),
+# which is where the build's serial.log comes from. Anaconda copies the
+# installer's console= into the installed system's kernel command line, and
+# for a serial one it also makes GRUB itself use the serial port. Remove
+# both, so the image writes nothing to a serial port (see the bootloader
+# command above for why). scripts/check-console.sh checks the result on the
+# image's first boot.
+cmdline_files=(/etc/default/grub /boot/loader/entries/*.conf)
+# kernel-install reads this, where it exists, for the kernels a clone
+# installs later.
+if [[ -e /etc/kernel/cmdline ]]; then cmdline_files+=(/etc/kernel/cmdline); fi
+sed -i -E 's/console=ttyS[^ "]* //g; s/ ?console=ttyS[^ "]*//g' "$${cmdline_files[@]}"
+# What Anaconda writes when the installer's console isn't a serial port.
+sed -i -E '/^GRUB_SERIAL_COMMAND=/d; s/^GRUB_TERMINAL=.*/GRUB_TERMINAL_OUTPUT="console"/' /etc/default/grub
+grub2-mkconfig -o /boot/grub2/grub.cfg
+cat /etc/default/grub /boot/loader/entries/*.conf
 %end
