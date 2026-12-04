@@ -30,7 +30,7 @@
 # every day, until a reviewed PR changes the pin. Devbox itself isn't needed:
 # it would only resolve the same store paths from the same lockfile.
 
-set -eu -o pipefail
+set -eux -o pipefail
 
 usage() {
   echo "Usage: $0 version <devbox.json> <package> | paths <dir> <package>..." >&2

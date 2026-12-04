@@ -135,18 +135,6 @@ runs:
         sudo apt-get update
         sudo apt-get install -y zstd createrepo-c mtools dosfstools
 
-    - name: Host tool versions
-      shell: bash
-      run: |
-        for tool in qemu-system-x86_64 qemu-img mkfs.xfs lvm; do
-          echo "${tool}: $(sudo -n env "PATH=${PATH}" sh -c "command -v ${tool}")"
-        done
-        # sed reads all of its input, so the tool never writes to a closed
-        # pipe (head would leave it to SIGPIPE, a failure under pipefail).
-        qemu-system-x86_64 --version | sed -n 1p
-        mkfs.xfs -V
-        sudo -n env "PATH=${PATH}" lvm version | sed -n 1p
-
     # The locked RPMs (rpms/<image>.lock), kept in the Actions cache so a
     # release tag still rebuilds after upstream deletes its packages: EPEL
     # keeps only the latest build of each, and AlmaLinux moves old ones to
@@ -224,3 +212,11 @@ runs:
       env:
         PACKER_GITHUB_API_TOKEN: ${{ github.token }}
       run: packer init .
+
+    # What the build will run with, as the release records it (runner.txt):
+    # last, so KVM and Packer are set up. The script is this action's own
+    # checkout's, whatever working-directory is.
+    - name: Host tool versions
+      shell: bash
+      run: |
+        "${GITHUB_ACTION_PATH}/../../../scripts/repro/runner-info.sh" /dev/stdout

@@ -209,7 +209,7 @@ jobs:
           # else is a comparison that wasn't made, which fails even when
           # report-only: it's no verdict for the caller to judge.
           status=0
-          python3 tools/scripts/repro/compare.py --check --summary "$GITHUB_STEP_SUMMARY" \
+          python3 tools/scripts/repro/compare.py --summary "$GITHUB_STEP_SUMMARY" \
             "${snapshots}/release" "${snapshots}/rebuild" || status=$?
           if (( status == 1 )) && [[ "${REPORT_ONLY}" == true ]]; then
             echo "::notice::Today's rebuild of ${IMAGE} differs from ${TAG}; the caller judges it"

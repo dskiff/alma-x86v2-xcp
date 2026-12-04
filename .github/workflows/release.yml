@@ -57,6 +57,9 @@ concurrency:
 
 env:
   GH_REPO: ${{ github.repository }}
+  # This run's page, for the scripts to link to. In a called workflow,
+  # github.run_id is the caller's run.
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
 defaults:
   run:
@@ -167,7 +170,6 @@ jobs:
           PRERELEASE: "false"
           SHA: ${{ github.sha }}
           BASE: ${{ needs.plan.outputs.base }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: scripts/release-draft.sh
 
       - name: Revoke the release App's token
@@ -203,7 +205,6 @@ jobs:
           PRERELEASE: "true"
           SHA: ${{ github.sha }}
           BASE: ${{ needs.plan.outputs.base }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: scripts/release-draft.sh
 
   # The jobs below run after whichever draft job ran. A skipped job skips
@@ -302,7 +303,7 @@ jobs:
           build_dir="${BUILD_DIR}"
           build_name="${build_dir##*/}"
 
-          installed="$(sed -nE 's/^VERSION_ID="?([0-9]+\.[0-9]+)"?$/\1/p' "${build_dir}/build-evidence/os-release")"
+          installed="$(python3 scripts/release_common.py almalinux-version "${build_dir}/build-evidence/os-release")"
           iso="$(sed -nE 's|^[[:space:]]*iso_url[[:space:]]*=.*/AlmaLinux-([0-9]+\.[0-9]+)-[^/"]*-boot\.iso".*$|\1|p' "${IMAGE}.pkr.hcl")"
           if [[ ! "${installed}" =~ ^[0-9]+\.[0-9]+$ || "${installed}" != "${iso}" ]]; then
             echo "::error::${IMAGE} installed AlmaLinux '${installed}' with the '${iso}' installer; bump the ISO in ${IMAGE}.pkr.hcl"
@@ -416,7 +417,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ github.sha }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           work="${RUNNER_TEMP}/notes"
           args=(--tag "${TAG}" --commit "${SHA}" --run-url "${RUN_URL}" --reasons "${work}/reasons.txt")

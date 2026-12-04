@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# No set line: it's sourced, so the sourcing script's flags apply.
 # Attach an image's raw disk to this host, with its volume group active.
 # Sourced, as root, by scripts/finalize-disk.sh and scripts/image-digest.sh.
 #

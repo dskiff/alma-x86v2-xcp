@@ -49,6 +49,46 @@ class ReadSumsTest(unittest.TestCase):
             common.read_sums(path)
 
 
+class AlmalinuxVersionTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "os-release"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_reads_version_id(self):
+        for line in ('VERSION_ID="9.9"', "VERSION_ID=10.1"):
+            self.path.write_text(f'NAME="AlmaLinux"\n{line}\nID="almalinux"\n')
+            with self.subTest(line=line):
+                self.assertEqual(common.almalinux_version(self.path), line.split("=")[1].strip('"'))
+
+    def test_missing_fails(self):
+        for text in (None, 'VERSION_ID="9"\n', 'VERSION="9.9"\n'):
+            if text is None:
+                self.path.unlink(missing_ok=True)
+            else:
+                self.path.write_text(text)
+            with self.subTest(text=text), contextlib.redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit):
+                    common.almalinux_version(self.path)
+                self.assertIn("has no VERSION_ID", err.getvalue())
+
+    def test_cli(self):
+        script = Path(common.__file__)
+        self.path.write_text('VERSION_ID="10.1"\n')
+        p = subprocess.run(
+            [sys.executable, str(script), "almalinux-version", str(self.path)], capture_output=True, text=True
+        )
+        self.assertEqual((p.returncode, p.stdout), (0, "10.1\n"))
+        self.path.write_text("")
+        p = subprocess.run(
+            [sys.executable, str(script), "almalinux-version", str(self.path)], capture_output=True, text=True
+        )
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(subprocess.run([sys.executable, str(script)], capture_output=True).returncode, 2)
+
+
 class ReadSnapshotTest(unittest.TestCase):
     def test_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:

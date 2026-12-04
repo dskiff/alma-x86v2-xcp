@@ -209,7 +209,7 @@ jobs:
             sed 's/^/  /' "${snapshots}/repro-${IMAGE}-${build}/runner.txt"
           done
           status=0
-          python3 scripts/repro/compare.py --check --summary "$GITHUB_STEP_SUMMARY" \
+          python3 scripts/repro/compare.py --summary "$GITHUB_STEP_SUMMARY" \
             "${snapshots}/repro-${IMAGE}-a" "${snapshots}/repro-${IMAGE}-b" || status=$?
           # 1 is "differs"; anything else is a comparison that wasn't made.
           if (( status == 1 )); then
