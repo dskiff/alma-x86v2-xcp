@@ -136,7 +136,6 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(r["paths"], [])
         for image in r["images"].values():
             self.assertEqual(image["rule"], "drift")
-        self.assertFalse(r["image_inputs_changed"])
         self.assertFalse(r["reproducibility_check"])
 
     def test_readme_only_is_drift(self):
@@ -154,7 +153,6 @@ class ClassifyTest(unittest.TestCase):
         # Image scope: alma9's lockfile can't explain a change to alma10.
         self.assertEqual(r["images"]["alma10"]["rule"], "drift")
         self.assertEqual(r["images"]["alma10"]["classes"], {})
-        self.assertTrue(r["image_inputs_changed"])
         self.assertTrue(r["reproducibility_check"])
 
     def test_revision_only_lock_bump(self):
@@ -165,7 +163,6 @@ class ClassifyTest(unittest.TestCase):
         self.assertTrue(alma9["revision_only_lock_bump"])
         self.assertEqual(alma9["classes"], {"repo-revision": ["rpms/alma9.lock"]})
         self.assertFalse(r["images"]["alma10"]["revision_only_lock_bump"])
-        self.assertFalse(r["image_inputs_changed"])
         # The Reproducibility workflow still builds, to show nothing changed.
         self.assertTrue(r["reproducibility_check"])
 
@@ -227,7 +224,6 @@ class ClassifyTest(unittest.TestCase):
     def test_check_machinery_reruns_reproducibility(self):
         self.repo.commit({".github/workflows/reproducibility.yml": "name: x\n"})
         r = self.repo.classify(self.base)
-        self.assertFalse(r["image_inputs_changed"])
         self.assertTrue(r["reproducibility_check"])
 
     def test_merge_base(self):
