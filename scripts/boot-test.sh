@@ -62,8 +62,9 @@ ssh_vm() {
 deadline=$((SECONDS + 600))
 until ssh_vm true 2>/dev/null; do
   if ! kill -0 "${qemu}" 2>/dev/null || ((SECONDS > deadline)); then
-    echo "ERROR: no SSH login within 10 minutes; serial console:" >&2
-    tail -100 "${work}/serial.log" >&2
+    # The image has no serial console (see below), so there's no log of
+    # this boot to show: the build's serial.log has the same image's boot.
+    echo "ERROR: no SSH login within 10 minutes" >&2
     exit 1
   fi
   sleep 5
@@ -98,6 +99,23 @@ fi
 if ssh_vm 'sudo ausearch -m avc -ts boot 2>/dev/null | grep -q denied'; then
   echo "ERROR: SELinux denials since boot:" >&2
   ssh_vm 'sudo ausearch -m avc -ts boot' >&2 || true
+  status=1
+fi
+# No serial console (scripts/seal.sh): not on the kernel command line, no
+# login prompt on one, and so nothing written to the VM's serial port, by
+# GRUB or by the system.
+cmdline=$(ssh_vm 'cat /proc/cmdline')
+if [[ "${cmdline}" == *console=ttyS* || " ${cmdline} " != *" console=tty0 "* ]]; then
+  echo "ERROR: the kernel command line's consoles aren't tty0 alone: ${cmdline}" >&2
+  status=1
+fi
+if ssh_vm "systemctl is-active --quiet 'serial-getty@*.service'"; then
+  echo "ERROR: a serial login prompt is running" >&2
+  status=1
+fi
+if [[ -s "${work}/serial.log" ]]; then
+  echo "ERROR: the image wrote to the serial port:" >&2
+  head -c 2000 "${work}/serial.log" >&2
   status=1
 fi
 ssh_vm 'sudo systemctl poweroff' 2>/dev/null || true

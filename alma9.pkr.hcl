@@ -21,6 +21,8 @@ source "qemu" "alma9" {
     "<up><wait>",
     "<tab><wait>",
     "<spacebar>",
+    # For the build's serial.log: the install, and the image's boot and
+    # shutdown in this build. scripts/seal.sh keeps it out of the image.
     "console=ttyS0,115200",
     "<spacebar>",
     "rd.multipath=0 rd.iscsi=0 rd.znet=0 rd.fcoe=0 net.ifnames=0",
