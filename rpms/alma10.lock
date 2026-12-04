@@ -1,4 +1,4 @@
-# The exact packages alma10 is built from. Written by scripts/rpm-lock.py
+# The exact packages alma10 is built from. Written by scripts/build/rpm-lock.py
 # lock: don't edit by hand. Renovate bumps a repository's revision when its
 # metadata changes, and .github/workflows/rpm-lock.yml then rewrites this file.
 #
@@ -341,4 +341,4 @@ rpm baseos Packages/xz-libs-5.6.2-5.el10.x86_64_v2.rpm ee1212976b5fe79a82886d45a
 rpm baseos Packages/yum-4.20.0-28.el10.alma.1.noarch.rpm 564b74c1ffa400c0ef390947f0c77bd547196d30de3e33c9a44612eb00f866df 91350
 rpm baseos Packages/zlib-ng-compat-2.2.3-3.el10_1.x86_64_v2.rpm eefbe56b0c95282bdc455187f0bd955435766568029bebf3fa991bbccaf163f4 78547
 rpm baseos Packages/zstd-1.5.5-9.el10.x86_64_v2.rpm 0203ada9cd01790816fed26d6597c62936d6f036b0ed9ab1262cbc948d9db1ba 492504
-# Seal: 75834c74c817c509bcfee78a6a7e4f0a64707a3a59050b66ba134073ac86337e
+# Seal: 94308eb788587c8b577bd9c45bc1a456d5714d1c2086bd5f5536081f6dabc3c8
