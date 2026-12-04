@@ -1,7 +1,8 @@
 #!/bin/bash
 # Boot a finished image in QEMU, as a clone would first boot, and check it
 # comes up: cloud-init runs from a NoCloud seed, every filesystem mounts, and
-# SSH lets the default user in with the seed's key.
+# SSH lets the default user in with the seed's key. The blocks the VHD leaves
+# out read as junk, not zeros, as they can in XCP-ng (scripts/stale-fill.py).
 # Usage: boot-test.sh <image.vhd>      (needs qemu-system-x86_64, mtools,
 #                                       dosfstools, ssh; KVM if available)
 #
@@ -34,6 +35,9 @@ mkfs.vfat -n CIDATA -C "${work}/seed.img" 2048 >/dev/null
 mcopy -i "${work}/seed.img" "${work}/user-data" "${work}/meta-data" ::
 
 qemu-img create -q -f qcow2 -b "${vhd}" -F vpc "${work}/overlay.qcow2"
+# Boot as XCP-ng would after importing the VHD onto storage it doesn't zero:
+# every block the VHD leaves out reads as junk rather than zeros.
+python3 "$(dirname "$0")/stale-fill.py" "${vhd}" "${work}/overlay.qcow2"
 
 accel=tcg cpu=max
 if [[ -w /dev/kvm ]]; then accel=kvm cpu=host; fi
