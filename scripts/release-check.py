@@ -825,9 +825,7 @@ def alert(result: dict, repo: str) -> None:
         elif label in result["alerts"]:
             body, fingerprint = alert_body(result, label)
             if issue is None:
-                created = gh(
-                    "POST", f"repos/{repo}/issues", {"title": meta["title"], "body": body, "labels": [label]}
-                )
+                created = gh("POST", f"repos/{repo}/issues", {"title": meta["title"], "body": body, "labels": [label]})
                 print(f"{label}: opened #{created['number']}")
             elif last == fingerprint:
                 print(f"{label}: #{issue['number']} already reports this")
