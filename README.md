@@ -279,6 +279,8 @@ releases main as it is, or a pre-release from any other branch.
 image: packages, installer ISO, image definition, build tooling, or not an
 input. `scripts/release-inputs.py classify <tag>` says which of these changed
 since a release, per image; CI fails if a tracked file isn't in the table.
+`scripts/release-inputs.py list` prints every tracked file with its classes
+and the images it can affect, to see where a file falls.
 
 The build evidence isn't part of the image, and some of it differs on every
 build: `build_info.yaml` (the build's time and release), `anaconda-post.log`

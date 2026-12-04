@@ -15,7 +15,6 @@
 #   CHECK_REASONS   the Release check's reasons, one per line: set only when
 #                   the Release check calls the workflow
 #   CHECK_BASE      the latest release when the Release check decided
-#   RELEASE_TODAY   YYYYMMDD to plan for (default: today, UTC), for testing
 #   GITHUB_OUTPUT   where the result goes (default: stdout)
 #
 # There are two ways to release:
@@ -43,13 +42,8 @@ event=${RELEASE_EVENT:-}
 ref=${RELEASE_REF:-}
 check_reasons=${CHECK_REASONS:-}
 check_base=${CHECK_BASE:-}
-today=${RELEASE_TODAY:-$(date -u +%Y%m%d)}
+today=$(date -u +%Y%m%d)
 out=${GITHUB_OUTPUT:-/dev/stdout}
-
-if [[ ! "${today}" =~ ^[1-9][0-9]{7}$ ]]; then
-  echo "ERROR: RELEASE_TODAY must be YYYYMMDD, not '${today}'" >&2
-  exit 2
-fi
 
 # The latest published release in this scheme.
 base_line=$(grep -E '^v0\.[1-9][0-9]{7}\.(0|[1-9][0-9]*)( |$)' | sort -t. -k2,2n -k3,3n | tail -n 1 || true)
