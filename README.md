@@ -209,7 +209,10 @@ SHA-256, whenever and on whichever runner it's built. Packages come from the
 lockfiles; `scripts/normalize.sh` clamps every timestamp to the newest
 package's build time and removes what the VM wrote while it shut down; and
 `scripts/repack-xfs.sh` rebuilds each filesystem so its files land in the same
-place on the disk every time.
+place on the disk every time. It also writes each filesystem's log in full,
+so that the image mounts even when it is imported over a disk that isn't
+empty: a VHD leaves out blocks of zeros, and such an import leaves the disk's
+old contents in their place.
 
 What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
 

@@ -19,6 +19,16 @@
 # owners, xattrs (SELinux labels), hard links and holes are kept. mkfs.xfs
 # discards the whole device first, so blocks no file uses read as zeros.
 #
+# mkfs.xfs writes one record at the start of each log and leaves the rest
+# zeros, which the VHD doesn't store. But a VHD's unstored blocks only read as
+# zeros on a new disk: imported over a used one (a raw volume, or a VDI that
+# held an earlier image), they keep what was there, and XFS refuses to mount
+# a log with someone else's records after its head ("log has mismatched
+# uuid", "Log inconsistent"). So each log is then formatted in full, at cycle
+# 2 (xfs_db logformat): every sector of it holds a record, the VHD stores all
+# of it, and a mount never depends on what the disk held before. It costs
+# the VHD each log's size (64 MiB a filesystem); the records compress away.
+#
 # The LVM metadata's commit stamps also differ between builds;
 # scripts/finalize-disk.sh fixes them next (scripts/lvm-metadata.py).
 
@@ -52,6 +62,27 @@ trap cleanup EXIT
 # The value of key=<value> in xfs_info's output.
 info_value() { # <xfs_info output> <key>
   grep -oE "(^|[[:space:],])$2=[^[:space:],]+" <<<"$1" | head -1 | sed -E 's/.*=//'
+}
+
+# Format the whole log, so that none of it is left to the disk's old contents
+# (see the top of this file). xfs_db exits 0 even when a command fails, so
+# check the result: no sector of the log is zeros.
+fill_log() { # <name> <device>
+  local name=$1 dev=$2 logstart logblocks blocksize start sectors zero
+  xfs_db -x -c 'logformat -c 2' "${dev}"
+  # Three lines of "<field> = <number>", in the order asked for.
+  read -r logstart logblocks blocksize < <(
+    xfs_db -r -c 'sb 0' -c 'p logstart logblocks blocksize' "${dev}" | awk '{print $3}' | paste -sd' '
+  )
+  # "0x200030 (2097200)": the log's first 512-byte sector.
+  start=$(xfs_db -r -c "convert fsblock ${logstart} daddr" "${dev}" | sed -nE 's/.*\(([0-9]+)\)$/\1/p')
+  sectors=$((logblocks * blocksize / 512))
+  zero=$(dd if="${dev}" bs=512 skip="${start}" count="${sectors}" status=none |
+    od -An -v -tx1 -w512 | grep -c -v '[1-9a-f]' || true)
+  if ((sectors == 0 || zero != 0)); then
+    echo "ERROR: ${name}'s log still has ${zero} of ${sectors} sectors unwritten" >&2
+    exit 1
+  fi
 }
 
 repack() { # <name> <device>
@@ -103,6 +134,7 @@ repack() { # <name> <device>
   if [[ -n "${label}" ]]; then args+=(-L "${label}"); fi
   SOURCE_DATE_EPOCH=${sde} DETERMINISTIC_SEED=1 mkfs.xfs "${args[@]}" "${dev}"
   umount "${tree}"
+  fill_log "${name}" "${dev}"
   echo "Repacked ${name}"
 }
 
