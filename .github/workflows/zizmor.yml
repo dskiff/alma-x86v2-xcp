@@ -1,13 +1,12 @@
 name: zizmor
 
+# On every PR and push to main, with no paths filter: main's ruleset requires
+# code scanning results from zizmor, and a PR it never ran on waits for them
+# forever.
 on:
-  pull_request:
-    paths:
-      - ".github/**"
+  pull_request: {}
   push:
     branches: [main]
-    paths:
-      - ".github/**"
   # The online audits (known-vulnerable-actions, impostor-commit, ...) can turn
   # up problems in actions that haven't changed here, so also run weekly.
   schedule:
@@ -29,9 +28,16 @@ jobs:
       contents: read # check out the repo
       security-events: write # upload findings to code scanning
     steps:
+      # On a PR, audit the head commit, not GitHub's test merge commit.
+      # upload-sarif files results under the commit it finds checked out, so
+      # they land on refs/pull/N/head. Main's ruleset accepts results for the
+      # head or the current merge commit, and GitHub regenerates the merge
+      # commit (a new SHA, even with main unchanged) without re-running this,
+      # which stranded results filed under the old one.
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       # Findings are uploaded to code scanning (the action's default), which
