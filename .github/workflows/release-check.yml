@@ -41,8 +41,7 @@ on:
   push:
     branches: [main]
   # Daily: the drift check (the release rebuilt, main's head built again);
-  # it also covers a push run that failed or was replaced. After
-  # release.yml's daily 09:37 run, so a new release is checked the same day.
+  # it also covers a push run that failed or was replaced.
   schedule:
     - cron: "13 11 * * *"
   workflow_dispatch:
@@ -87,7 +86,6 @@ jobs:
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       base-commit: ${{ steps.release.outputs.commit }}
-      same-commit: ${{ steps.release.outputs.same }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -111,15 +109,10 @@ jobs:
             echo "::error::${GITHUB_SHA} doesn't descend from the latest release, ${tag}"
             exit 1
           fi
-          same=false
-          if [[ "${commit}" == "$(git rev-parse HEAD)" ]]; then
-            same=true
-          fi
           echo "Checking ${GITHUB_SHA} against ${tag} (${commit})" | tee -a "$GITHUB_STEP_SUMMARY"
           {
             echo "tag=${tag}"
             echo "commit=${commit}"
-            echo "same=${same}"
           } >> "$GITHUB_OUTPUT"
 
       # The evidence holds the release's runner.txt, to diff a drifting
