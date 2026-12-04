@@ -26,10 +26,9 @@
   rpm-lock.py sealed <image>...
       Check that each rpms/<image>.lock is exactly what `lock` wrote: its
       last line, the seal, is the SHA-256 of the rest of the file. Exits 1
-      when a lockfile is stale (edited since, as when Renovate bumps a
-      repository's revision: the rpm lines are still the old resolution, and
-      RPM lock will rewrite the file) or unsealed (written before lockfiles
-      were sealed).
+      when a lockfile is stale: edited since, as when Renovate bumps a
+      repository's revision (the rpm lines are still the old resolution, and
+      RPM lock will rewrite the file), or with no seal at all.
 
 A locked build installs the same packages whatever the upstream repositories
 hold by then. Renovate notices when a repository's metadata changes (the
@@ -214,13 +213,13 @@ def lock(image, paths):
 
 def seal_state(image):
     """'fresh' when rpms/<image>.lock is as `lock` wrote it, 'stale' when it
-    has been edited since, 'unsealed' when it has no seal."""
+    has been edited since or has no seal."""
     with open(os.path.join(ROOT, "rpms", f"{image}.lock"), "rb") as f:
         lines = f.readlines()
     m = SEAL.fullmatch(lines[-1].decode("ascii", "replace")) if lines else None
-    if not m:
-        return "unsealed"
-    return "fresh" if hashlib.sha256(b"".join(lines[:-1])).hexdigest() == m[1] else "stale"
+    if m and hashlib.sha256(b"".join(lines[:-1])).hexdigest() == m[1]:
+        return "fresh"
+    return "stale"
 
 
 def sealed(images):
@@ -232,19 +231,12 @@ def sealed(images):
             print(f"{path}: sealed, as rpm-lock.py lock wrote it")
             continue
         ok = False
-        if state == "stale":
-            print(
-                f"rpm-lock: {path} is stale: it changed after rpm-lock.py lock wrote it, as when Renovate "
-                "bumps a repository's revision. The RPM lock workflow rewrites it on this branch "
-                "(locally: RPM_LOCK=0 ./build.sh, then rpm-lock.py lock).",
-                file=sys.stderr,
-            )
-        else:
-            print(
-                f"rpm-lock: {path} has no seal: it was written by an rpm-lock.py from before lockfiles were "
-                "sealed. Merge main into this branch, and the RPM lock workflow rewrites it.",
-                file=sys.stderr,
-            )
+        print(
+            f"rpm-lock: {path} is stale: it changed after rpm-lock.py lock wrote it, as when Renovate "
+            "bumps a repository's revision. The RPM lock workflow rewrites it on this branch "
+            "(locally: RPM_LOCK=0 ./build.sh, then rpm-lock.py lock).",
+            file=sys.stderr,
+        )
     if not ok:
         sys.exit(1)
 
@@ -343,8 +335,7 @@ def merge_comps(paths, out):
 def fetch(image, out):
     repos, comps, rpms = read_lock(image)
     # A stale lockfile's rpm lines are an old resolution under new revisions:
-    # building from it is wasted work. An unsealed one is an old release's,
-    # which must still build.
+    # building from it is wasted work.
     if os.environ.get("RPM_LOCK_ALLOW_STALE") != "1" and seal_state(image) == "stale":
         die(
             f"rpms/{image}.lock is stale: it changed after rpm-lock.py lock wrote it. "

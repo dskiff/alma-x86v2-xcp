@@ -7,14 +7,13 @@
 # named by their SHA-256, so it can hold any lockfile's packages and a file's
 # name says what it must contain. This script comes from the workflow's
 # commit, not the checkout being built, and only reads the checkout's
-# lockfiles, so it works for any tag that has them.
+# lockfile.
 #
-#   rpm-cache.sh key <cache dir> <image>...
+#   rpm-cache.sh key <cache dir> <image>
 #       Write the actions/cache key, restore prefix and path to $GITHUB_OUTPUT,
-#       and RPM_CACHE to $GITHUB_ENV; enabled=false when an image has no
-#       lockfile (releases before rpms/<image>.lock).
-#   rpm-cache.sh fill <cache dir> <image>...
-#       Drop every cached file the lockfiles don't list or whose content
+#       and RPM_CACHE to $GITHUB_ENV.
+#   rpm-cache.sh fill <cache dir> <image>
+#       Drop every cached file the lockfile doesn't list or whose content
 #       doesn't match its name, then download what's missing with the
 #       checkout's scripts/rpm-lock.py fetch. complete=true in $GITHUB_OUTPUT
 #       when every locked file is now cached; a failed download is a warning
@@ -24,45 +23,34 @@
 set -eux -o pipefail
 
 usage() {
-  echo "usage: $0 key|fill <cache dir> <image>..." >&2
+  echo "usage: $0 key|fill <cache dir> <image>" >&2
   exit 2
 }
-[[ $# -ge 3 ]] || usage
+[[ $# -eq 3 ]] || usage
 cmd="$1"
 cache="$2"
-shift 2
-images=("$@")
+image="$3"
+if [[ ! -f "rpms/${image}.lock" ]]; then
+  echo "::error::No rpms/${image}.lock in this checkout"
+  exit 1
+fi
 
-# The SHA-256 of every file the images' lockfiles lock (rpm and comps lines),
-# sorted and unique. Repository revision lines don't change what's fetched,
-# so they aren't in it.
+# The SHA-256 of every file the lockfile locks (rpm and comps lines), sorted
+# and unique. Repository revision lines don't change what's fetched, so they
+# aren't in it.
 digests() {
-  local image
-  for image in "${images[@]}"; do
-    awk '$1 == "rpm" || $1 == "comps" { print $4 }' "rpms/${image}.lock"
-  done | sort -u
+  awk '$1 == "rpm" || $1 == "comps" { print $4 }' "rpms/${image}.lock" | sort -u
 }
 
 case "${cmd}" in
   key)
-    for image in "${images[@]}"; do
-      if [[ ! -f "rpms/${image}.lock" ]]; then
-        echo "No rpms/${image}.lock in this checkout: not caching RPMs."
-        echo "enabled=false" >>"${GITHUB_OUTPUT}"
-        exit 0
-      fi
-    done
-    # Keyed by what the lockfiles fetch, not their bytes: a revision-only
+    # Keyed by what the lockfile fetches, not its bytes: a revision-only
     # bump reuses the entry. The prefix restores the newest entry for the
-    # same images, so a lock bump downloads only the packages that changed.
+    # same image, so a lock bump downloads only the packages that changed.
     # v1 is the cache layout; bump it if rpm-lock.py's layout changes.
-    prefix="rpms-v1-$(
-      IFS=-
-      echo "${images[*]}"
-    )-"
+    prefix="rpms-v1-${image}-"
     sum="$(digests | sha256sum | cut -d' ' -f1)"
     {
-      echo "enabled=true"
       echo "key=${prefix}${sum}"
       echo "restore-prefix=${prefix}"
       echo "path=${cache}"
@@ -101,16 +89,14 @@ case "${cmd}" in
     echo "RPM cache: ${kept} of ${#want[@]} locked files restored, ${dropped} others dropped"
 
     complete=true
-    for image in "${images[@]}"; do
-      out="$(mktemp -d)"
-      # A stale lockfile (a Renovate bump, before RPM lock rewrites it) is
-      # still cached: RPM lock's run on it mostly locks the same packages.
-      if ! RPM_LOCK_ALLOW_STALE=1 RPM_CACHE="${cache}" python3 scripts/rpm-lock.py fetch "${image}" "${out}/${image}"; then
-        echo "::warning::Couldn't fetch every package rpms/${image}.lock locks; the RPM cache won't be saved"
-        complete=false
-      fi
-      rm -rf "${out}"
-    done
+    out="$(mktemp -d)"
+    # A stale lockfile (a Renovate bump, before RPM lock rewrites it) is
+    # still cached: RPM lock's run on it mostly locks the same packages.
+    if ! RPM_LOCK_ALLOW_STALE=1 RPM_CACHE="${cache}" python3 scripts/rpm-lock.py fetch "${image}" "${out}/${image}"; then
+      echo "::warning::Couldn't fetch every package rpms/${image}.lock locks; the RPM cache won't be saved"
+      complete=false
+    fi
+    rm -rf "${out}"
     echo "complete=${complete}" >>"${GITHUB_OUTPUT}"
     ;;
 

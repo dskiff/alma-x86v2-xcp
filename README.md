@@ -345,9 +345,8 @@ Limits:
 - The bytes depend on the build host's `mkfs.xfs` (xfsprogs 6.18 or later is
   required), which lays out the filesystems: a new xfsprogs can change the
   `.vhd`'s bytes but not the content digest. To match a release, build in
-  `devbox shell` at its tag, which has the xfsprogs and LVM its build used
-  (releases before `devbox.json` pinned xfsprogs used Ubuntu's; see
-  `runner.txt`). `REPACK_XFS=0` skips the repack,
+  `devbox shell` at its tag, which has the xfsprogs and LVM its build used.
+  `REPACK_XFS=0` skips the repack,
   for hosts without it; the content digest is still reproducible.
 - Normalizing needs Linux and root (`sudo`). Elsewhere, such as on macOS, the
   build works but isn't reproducible.
