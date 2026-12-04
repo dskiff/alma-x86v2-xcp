@@ -1,6 +1,6 @@
 #!/bin/bash
 # Decide whether this run of the release workflow releases, and why.
-# Usage: release-plan.sh < published-releases
+# Usage: plan.sh < published-releases
 #
 # stdin: one line per published, non-pre-release release, "<tag> <published_at>"
 # (as GitHub gives it). Any order; tags outside the v0.<YYYYMMDD>.<patch>
@@ -37,7 +37,7 @@
 
 set -eux -o pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 event=${RELEASE_EVENT:-}
 ref=${RELEASE_REF:-}
@@ -47,7 +47,7 @@ today=$(date -u +%Y%m%d)
 out=${GITHUB_OUTPUT:-/dev/stdout}
 
 # The latest published release in this scheme.
-base=$(scripts/release-version.sh latest)
+base=$(scripts/release/version.sh latest)
 
 reasons=""
 stale=""

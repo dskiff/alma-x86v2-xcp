@@ -1,4 +1,4 @@
-"""Tests for scripts/release-inputs.py and release/inputs.toml.
+"""Tests for scripts/release/inputs.py and release/inputs.toml.
 
 Run: python3 -m unittest discover -s scripts/tests
 """
@@ -15,10 +15,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "scripts" / "release-inputs.py"
+SCRIPT = ROOT / "scripts" / "release" / "inputs.py"
 TABLE = ROOT / "release" / "inputs.toml"
 
-sys.path.insert(0, str(ROOT / "scripts"))  # the scripts import release_common
+sys.path.insert(0, str(ROOT / "scripts" / "release"))  # the scripts import release_common
 spec = importlib.util.spec_from_file_location("release_inputs", SCRIPT)
 release_inputs = importlib.util.module_from_spec(spec)
 sys.modules["release_inputs"] = release_inputs  # dataclasses look their module up
@@ -111,7 +111,7 @@ class GlobTest(unittest.TestCase):
         return re.fullmatch(release_inputs.glob_regex(glob), path) is not None
 
     def test_star_stays_in_segment(self):
-        self.assertTrue(self.match("scripts/check-*.sh", "scripts/check-sshd.sh"))
+        self.assertTrue(self.match("scripts/guest/check-*.sh", "scripts/guest/check-sshd.sh"))
         self.assertFalse(self.match("scripts/*.sh", "scripts/repro/snapshot.sh"))
 
     def test_double_star_crosses_segments(self):

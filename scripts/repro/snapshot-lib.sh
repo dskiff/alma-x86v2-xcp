@@ -9,7 +9,7 @@
 # content-digest/ and (normally) build-evidence/. Writes:
 #   <out>/evidence/  the build evidence, without the CIS scan's full reports
 #                    (tens of MB; oscap_results.txt has each rule's result)
-#   <out>/digest/    the content digest (scripts/image-digest.sh)
+#   <out>/digest/    the content digest (scripts/build/image-digest.sh)
 
 snapshot_copy() {
   local dir=$1 out=$2

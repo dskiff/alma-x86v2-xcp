@@ -1,4 +1,4 @@
-"""Tests for the lockfile seal in scripts/rpm-lock.py.
+"""Tests for the lockfile seal in scripts/build/rpm-lock.py.
 
 Run: python3 -m unittest discover -s scripts/tests
 """
@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "scripts" / "rpm-lock.py"
+SCRIPT = ROOT / "scripts" / "build" / "rpm-lock.py"
 
 spec = importlib.util.spec_from_file_location("rpm_lock", SCRIPT)
 rpm_lock = importlib.util.module_from_spec(spec)

@@ -10,7 +10,7 @@
 #
 # Some remediations install packages with dnf, from the image's own (floating)
 # repositories. The kickstarts install those packages already, so the
-# remediations find them; scripts/finalize.sh fails a locked build that
+# remediations find them; scripts/build/finalize.sh fails a locked build that
 # installed any package its lockfile doesn't list.
 set -eux -o pipefail
 

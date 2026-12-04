@@ -127,8 +127,8 @@ runs:
         key: ${{ steps.nix.outputs.key }}
 
     # mtools and dosfstools for the boot test's seed disk, createrepo-c for
-    # the local repository scripts/rpm-lock.py builds, zstd for compressing
-    # the release's VHD and for scripts/rpm-lock.py.
+    # the local repository scripts/build/rpm-lock.py builds, zstd for compressing
+    # the release's VHD and for scripts/build/rpm-lock.py.
     - name: Install image tools
       shell: bash
       run: |
@@ -139,7 +139,7 @@ runs:
     # release tag still rebuilds after upstream deletes its packages: EPEL
     # keeps only the latest build of each, and AlmaLinux moves old ones to
     # vault at point releases. Each entry holds one lockfile's packages,
-    # keyed by their SHA-256s; scripts/rpm-lock.py fetch, in build.sh, then
+    # keyed by their SHA-256s; scripts/build/rpm-lock.py fetch, in build.sh, then
     # finds them in $RPM_CACHE and downloads nothing.
     #
     # Entries saved by runs on main (the release builds) are readable from

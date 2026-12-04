@@ -31,7 +31,7 @@ if [[ -n "${changes}" ]]; then
 fi
 
 # Throwaway SSH key for Packer's build session. Its public half goes into the
-# kickstart, and scripts/seal.sh removes it from the image again. Its private
+# kickstart, and scripts/guest/seal.sh removes it from the image again. Its private
 # half is on disk only until the agent has loaded it; Packer signs with the
 # agent (ssh_agent_auth).
 key_dir=$(mktemp -d)
@@ -59,7 +59,7 @@ vars=(
 # rpms/<image>.lock lists, from a repository of only those that this script
 # serves to the installer on the host's loopback. RPM_LOCK=0 installs from the
 # floating repositories in rpms/<image>.repos instead: that is how the
-# lockfile is made (scripts/rpm-lock.py lock), and the image isn't
+# lockfile is made (scripts/build/rpm-lock.py lock), and the image isn't
 # reproducible.
 if [[ $# -eq 1 ]]; then images=("$1"); else images=(alma9 alma10); fi
 server=""
@@ -69,11 +69,11 @@ case "${RPM_LOCK:-1}" in
   1)
     rm -rf output/rpms
     for image in "${images[@]}"; do
-      python3 scripts/rpm-lock.py fetch "${image}" "output/rpms/${image}"
+      python3 scripts/build/rpm-lock.py fetch "${image}" "output/rpms/${image}"
     done
     port_file=$(mktemp)
     rm -f "${port_file}"
-    python3 scripts/serve-rpms.py output/rpms "${port_file}" &
+    python3 scripts/build/serve-rpms.py output/rpms "${port_file}" &
     server=$!
     until [[ -s "${port_file}" ]]; do
       kill -0 "${server}" 2>/dev/null || { echo "ERROR: the package server didn't start" >&2; exit 1; }

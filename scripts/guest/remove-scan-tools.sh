@@ -1,14 +1,14 @@
 #!/bin/bash
 # Remove the CIS scan's tools, OpenSCAP and the SCAP content, once the scan
 # and the checks after it are done. The kickstarts install them only so that
-# scripts/cis-scan.sh can run with the lockfile's versions; the image doesn't
+# scripts/guest/cis-scan.sh can run with the lockfile's versions; the image doesn't
 # need them, and they're about 120 MB of it. To scan a VM again, install
 # openscap-scanner and scap-security-guide on it.
 #
 # They stay in the lockfile, which lists everything the build installs. The
 # build evidence lists them, with the dependencies that only they needed, in
-# build-only-packages.txt, apart from packages.txt (scripts/collect-evidence.sh),
-# which lists the image's packages. scripts/rpm-lock.py lock and check take
+# build-only-packages.txt, apart from packages.txt (scripts/guest/collect-evidence.sh),
+# which lists the image's packages. scripts/build/rpm-lock.py lock and check take
 # both lists. Run via sudo.
 set -eux -o pipefail
 

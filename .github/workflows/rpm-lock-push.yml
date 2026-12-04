@@ -182,7 +182,7 @@ jobs:
           # guard's too.
           is_input() {
             case "$1" in
-              .github/workflows/rpm-lock.yml | http/* | rpms/* | scripts/cis-scan.sh | scripts/rpm-lock.py) return 0 ;;
+              .github/workflows/rpm-lock.yml | http/* | rpms/* | scripts/guest/cis-scan.sh | scripts/build/rpm-lock.py) return 0 ;;
               */*) return 1 ;;
               *.pkr.hcl) return 0 ;;
             esac
@@ -257,7 +257,7 @@ jobs:
       # with the App's key, exchanged for a token scoped to this repository's
       # contents) rather than with another third-party action. The key never
       # touches the disk, and the JWT and token are on no command line.
-      # Revoked in the last step. scripts/app-token.sh mints the release
+      # Revoked in the last step. scripts/release/app-token.sh mints the release
       # App's token the same way; this job checks nothing out, so it can't
       # run that script. A change to one belongs in the other.
       - name: Get the App's token

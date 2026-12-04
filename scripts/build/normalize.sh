@@ -2,8 +2,8 @@
 # Normalize a finished image's disk, after its VM has powered off.
 # Usage: sudo normalize.sh <loop device> <epoch>
 #
-# <loop device> is the disk attached with vg0 active (scripts/disk.sh), as
-# scripts/finalize-disk.sh does.
+# <loop device> is the disk attached with vg0 active (scripts/build/disk.sh), as
+# scripts/build/finalize-disk.sh does.
 #
 # seal.sh cleans the image from inside the VM, but the VM goes on writing
 # while it shuts down: systemd saves a fresh random seed, chronyd its drift,
@@ -15,7 +15,7 @@
 # generated carry the same times in every build.
 # Files from packages keep their own times, which are all earlier.
 #
-# Freed blocks needn't be trimmed here: scripts/repack-xfs.sh, which runs
+# Freed blocks needn't be trimmed here: scripts/build/repack-xfs.sh, which runs
 # next, recreates each filesystem, and mkfs.xfs discards the whole device.
 
 set -eux -o pipefail
@@ -48,7 +48,7 @@ normalize_fs() {
   local name=$1 dev=$2
   mount -o nouuid "${dev}" "${mnt}"
   # The RPM database records when each package was installed
-  # (scripts/rpmdb-times.py). It is on / on AlmaLinux 10, on /var on 9.
+  # (scripts/build/rpmdb-times.py). It is on / on AlmaLinux 10, on /var on 9.
   local rpmdb=""
   case "${name}" in
     root) rpmdb="${mnt}/usr/lib/sysimage/rpm/rpmdb.sqlite" ;;

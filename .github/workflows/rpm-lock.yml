@@ -1,7 +1,7 @@
 name: RPM lock
 
 # Rewrites rpms/<image>.lock, the exact packages each image is built from
-# (see scripts/rpm-lock.py), and pushes it to the branch it ran on.
+# (see scripts/build/rpm-lock.py), and pushes it to the branch it ran on.
 #
 # Renovate opens a PR when a repository's metadata revision in a lockfile
 # changes. Renovate can't resolve RPM dependencies itself, so this workflow
@@ -12,7 +12,7 @@ name: RPM lock
 # It doesn't build from the new lockfile itself. The lock commit starts
 # Reproducibility, which builds each image twice from it, and every locked
 # build fails unless it installed exactly its lockfile's packages
-# (scripts/rpm-lock.py check, run by scripts/finalize.sh). So this workflow
+# (scripts/build/rpm-lock.py check, run by scripts/build/finalize.sh). So this workflow
 # fails only when the image doesn't build from the floating repositories, or
 # a package it installed can't be found in them; a lockfile that doesn't
 # build fails Reproducibility, on the lock commit.
@@ -38,8 +38,8 @@ on:
       - "*.pkr.hcl"
       - "http/**"
       - "rpms/**"
-      - "scripts/cis-scan.sh"
-      - "scripts/rpm-lock.py"
+      - "scripts/guest/cis-scan.sh"
+      - "scripts/build/rpm-lock.py"
   workflow_dispatch:
 
 permissions: {}
@@ -85,7 +85,7 @@ jobs:
           # is_input(): scripts/tests/test_lock_inputs.py checks they agree.
           is_input() {
             case "$1" in
-              .github/workflows/rpm-lock.yml | http/* | rpms/* | scripts/cis-scan.sh | scripts/rpm-lock.py) return 0 ;;
+              .github/workflows/rpm-lock.yml | http/* | rpms/* | scripts/guest/cis-scan.sh | scripts/build/rpm-lock.py) return 0 ;;
               */*) return 1 ;;
               *.pkr.hcl) return 0 ;;
             esac
@@ -177,12 +177,12 @@ jobs:
 
       # Every package the build installed: the image's (packages.txt), and
       # those it installed for itself and removed again
-      # (build-only-packages.txt, scripts/remove-scan-tools.sh).
+      # (build-only-packages.txt, scripts/guest/remove-scan-tools.sh).
       - name: Write the lockfile
         env:
           BUILD_DIR: ${{ steps.build.outputs.dir }}
         run: |
-          python3 scripts/rpm-lock.py lock "${IMAGE}" \
+          python3 scripts/build/rpm-lock.py lock "${IMAGE}" \
             "${BUILD_DIR}/build-evidence/packages.txt" "${BUILD_DIR}/build-evidence/build-only-packages.txt"
           git diff --stat
 

@@ -145,8 +145,8 @@ class LockInputsTest(unittest.TestCase):
     def test_detects_drift(self):
         """Each list, changed alone, fails the comparison."""
         cases = {
-            "paths": lambda t: t.replace('      - "scripts/cis-scan.sh"\n', "", 1),
-            "guard": lambda t: t.replace("| scripts/cis-scan.sh |", "|", 1),
+            "paths": lambda t: t.replace('      - "scripts/guest/cis-scan.sh"\n', "", 1),
+            "guard": lambda t: t.replace("| scripts/guest/cis-scan.sh |", "|", 1),
         }
         for name, mutate in cases.items():
             with self.subTest(list=name):

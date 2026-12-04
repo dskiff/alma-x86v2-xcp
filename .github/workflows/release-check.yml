@@ -8,7 +8,7 @@ name: Release check
 #     the image-digests ledger, so the image's path from the release to
 #     main's head runs through each commit's first build. A commit that left
 #     the image as it was needs nothing; one that changed it is explained by
-#     its classes (release/inputs.toml, through scripts/release-inputs.py):
+#     its classes (release/inputs.toml, through scripts/release/inputs.py):
 #     Packages, Installer ISO and Image definition release, Build tooling
 #     needs the image-change-expected label, and anything else is drift.
 #     Merges are serialized (main's ruleset requires a PR to be up to date),
@@ -20,7 +20,7 @@ name: Release check
 # workflow), which has to give the published bytes, and main's head, built
 # again, has to match its first build.
 #
-# scripts/release-check.py holds the rules and says what each outcome means.
+# scripts/release/check.py holds the rules and says what each outcome means.
 # Drift, a held release and a broken build each keep one GitHub issue open
 # (labels drift, release-held, build-broken): later runs comment on it when
 # the report changes, and a run that no longer finds it says so.
@@ -103,7 +103,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="$(gh api "repos/${GH_REPO}/releases/latest" --jq .tag_name)"
-          if [[ "$(scripts/release-version.sh check "${tag}" || true)" != "full "* ]]; then
+          if [[ "$(scripts/release/version.sh check "${tag}" || true)" != "full "* ]]; then
             echo "::error::The latest release, '${tag}', isn't a v0.YYYYMMDD.N release"
             exit 1
           fi
@@ -138,9 +138,9 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
         run: |
           plan="${RUNNER_TEMP}/plan"
-          python3 scripts/release-inputs.py classify --summary "$GITHUB_STEP_SUMMARY" \
+          python3 scripts/release/inputs.py classify --summary "$GITHUB_STEP_SUMMARY" \
             "${TAG}" HEAD >"${plan}/classification.json"
-          python3 scripts/release-check.py commits "${TAG}" HEAD >"${plan}/commits.json"
+          python3 scripts/release/check.py commits "${TAG}" HEAD >"${plan}/commits.json"
           jq -r '.images | to_entries[] | "\(.key): \(.value.rule) (\(.value.reason))"' "${plan}/classification.json"
           jq -r '.[] | "\(.sha[:12]) \(.subject) [\([.prs[]?.labels[]] | join(", "))]"' "${plan}/commits.json"
 
@@ -155,7 +155,7 @@ jobs:
   # Independent of plan, so a failed release lookup still leaves the builds,
   # and their ledger entries.
   build:
-    # scripts/release-check.py's failures parses this name (job_kind).
+    # scripts/release/check.py's failures parses this name (job_kind).
     name: Build ${{ matrix.image }}
     runs-on: ubuntu-26.04
     timeout-minutes: 40
@@ -273,7 +273,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ledger="${RUNNER_TEMP}/ledger.jsonl"
-          if ! python3 scripts/release-ledger.py fetch "${ledger}"; then
+          if ! python3 scripts/release/ledger.py fetch "${ledger}"; then
             echo "::warning::Couldn't read the image-digests ledger; every change since the release is judged as one"
             : >"${ledger}"
           fi
@@ -284,7 +284,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
         run: |
-          if ! python3 scripts/release-check.py failures --run-id "${RUN_ID}" >"${RUNNER_TEMP}/failures.json"; then
+          if ! python3 scripts/release/check.py failures --run-id "${RUN_ID}" >"${RUNNER_TEMP}/failures.json"; then
             echo "::warning::Couldn't list this run's failed jobs; the report won't name their causes"
             echo '[]' >"${RUNNER_TEMP}/failures.json"
           fi
@@ -303,14 +303,14 @@ jobs:
           if [[ "${EVENT}" != push ]]; then
             args+=(--release-rebuild "${RUNNER_TEMP}/rebuild")
           fi
-          drift="$(python3 scripts/release-check.py open-issue drift)"
+          drift="$(python3 scripts/release/check.py open-issue drift)"
           if [[ -n "${drift}" ]]; then
             args+=(--drift-open "${drift}")
           fi
           if [[ -n "${APPROVE}" ]]; then
             args+=(--approve "${APPROVE}")
           fi
-          python3 scripts/release-check.py decide "${args[@]}" \
+          python3 scripts/release/check.py decide "${args[@]}" \
             --base-dir "${RUNNER_TEMP}/plan/base" --base-tag "${TAG}" --base-commit "${BASE_COMMIT}" \
             --head "${GITHUB_SHA}" --commits "${RUNNER_TEMP}/plan/commits.json" \
             --failures "${RUNNER_TEMP}/failures.json" --snapshots "${RUNNER_TEMP}/snapshots" \
@@ -352,7 +352,7 @@ jobs:
         if: steps.current.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release-check.py alert "${RUNNER_TEMP}/outcome.json"
+        run: python3 scripts/release/check.py alert "${RUNNER_TEMP}/outcome.json"
 
       # What the release job needs: whether to release, the reasons for the
       # notes, and each image's .vhd from this run's build, which the
@@ -407,7 +407,7 @@ jobs:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
   # Every finished build of main, in the image-digests ledger
-  # (scripts/release-ledger.py), whatever the outcome.
+  # (scripts/release/ledger.py), whatever the outcome.
   ledger:
     name: Record in the ledger
     needs: build
@@ -439,7 +439,7 @@ jobs:
         run: |
           entries="${RUNNER_TEMP}/entries.jsonl"
           mkdir -p "${RUNNER_TEMP}/snapshots"
-          python3 scripts/release-check.py ledger-entries --snapshots "${RUNNER_TEMP}/snapshots" \
+          python3 scripts/release/check.py ledger-entries --snapshots "${RUNNER_TEMP}/snapshots" \
             --commit "${GITHUB_SHA}" --run-url "${RUN_URL}" >"${entries}"
           if [[ ! -s "${entries}" ]]; then
             echo "::warning::No build finished; nothing to record"
@@ -458,16 +458,16 @@ jobs:
         env:
           APP_CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
           APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-        run: scripts/app-token.sh
+        run: scripts/release/app-token.sh
 
       - name: Append to the ledger
         if: steps.entries.outputs.found == 'true'
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-        run: python3 scripts/release-ledger.py append "${RUNNER_TEMP}/entries.jsonl"
+        run: python3 scripts/release/ledger.py append "${RUNNER_TEMP}/entries.jsonl"
 
       - name: Revoke the release App's token
         if: always() && steps.token.outputs.token != ''
         env:
           TOKEN: ${{ steps.token.outputs.token }}
-        run: scripts/app-token.sh revoke
+        run: scripts/release/app-token.sh revoke

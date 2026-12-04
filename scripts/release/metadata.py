@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a release's release.json: what it published, and what it was built from.
 
-Usage: release-json.py --tag TAG --commit SHA --run-url URL --reasons FILE
+Usage: metadata.py --tag TAG --commit SHA --run-url URL --reasons FILE
                        [--prerelease] [--base TAG --base-assets DIR]
                        [--classification FILE] ASSETS_DIR > release.json
 
@@ -13,7 +13,7 @@ the base. The commits since the base come from git, so this runs in a
 checkout that has both (fetch-depth: 0). --base and --base-assets go
 together; only the first release has no base.
 
---classification is the output of `scripts/release-inputs.py classify BASE
+--classification is the output of `scripts/release/inputs.py classify BASE
 COMMIT` (step 1's classifier over release/inputs.toml): a JSON object whose
 "images" holds, per image, the input classes that changed since the base, with
 their paths, and the rule a change to that image's .vhd falls under. Each
@@ -162,7 +162,7 @@ def main() -> None:
     p.add_argument("--prerelease", action="store_true")
     p.add_argument("--run-url", required=True)
     p.add_argument("--reasons", required=True, help="file with one reason per line")
-    p.add_argument("--classification", help="output of scripts/release-inputs.py classify")
+    p.add_argument("--classification", help="output of scripts/release/inputs.py classify")
     p.add_argument("--base-assets", help="directory with the base release's .SHA256SUMS and .content-digest")
     p.add_argument("assets", help="directory with this release's assets")
     args = p.parse_args()

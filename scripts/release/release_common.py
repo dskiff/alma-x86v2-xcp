@@ -1,13 +1,13 @@
 """Helpers shared by the release and reproducibility scripts.
 
-Used by release-check.py, release-inputs.py, release-json.py,
-release-ledger.py, repro/preview.py and repro/compare.py; none of them is
+Used by check.py, inputs.py, metadata.py, ledger.py, repro/preview.py and
+repro/compare.py; none of them is
 build tooling, so this file is "not an input" in release/inputs.toml (and
 part of the Reproducibility check's machinery). Keep build tooling's helpers
 out of it: a change here would then hold releases.
 
 The name has an underscore so the scripts can `import release_common`; the
-repro/ scripts put scripts/ on sys.path first. Python 3.9 or later.
+repro/ scripts put scripts/release/ on sys.path first. Python 3.9 or later.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from typing import NoReturn
 
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
-# fail()'s exit status. release-check.py sets 2, which its tests and docs call
+# fail()'s exit status. check.py sets 2, which its tests and docs call
 # "the check's error", and repro/compare.py 2, to keep "couldn't compare" apart
 # from its "differs" (1); everything else exits 1.
 FAIL_STATUS = 1
@@ -35,7 +35,7 @@ def fail(msg: str) -> NoReturn:
 
 
 def load(name: str, path: Path):
-    """Import a sibling script whose file name has a hyphen (release-ledger.py) as a module."""
+    """Import a sibling script whose file name has a hyphen (ledger.py) as a module."""
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module  # dataclasses look their module up
@@ -103,7 +103,7 @@ def almalinux_version(os_release: Path) -> str:
     line isn't there.
 
     The one parser: release.yml's Package step names the assets after it
-    (through this file's almalinux-version verb), and release-check.py
+    (through this file's almalinux-version verb), and check.py
     records it in ledger entries.
     """
     m = OS_RELEASE_VERSION.search(os_release.read_text()) if os_release.is_file() else None
@@ -241,7 +241,7 @@ def gh_text(path: str, timeout: float = 300) -> str:
     return data if status < 300 else ""
 
 
-# For the workflows' shell steps: python3 scripts/release_common.py almalinux-version FILE
+# For the workflows' shell steps: python3 scripts/release/release_common.py almalinux-version FILE
 if __name__ == "__main__":
     if len(sys.argv) != 3 or sys.argv[1] != "almalinux-version":
         print("Usage: release_common.py almalinux-version <os-release>", file=sys.stderr)

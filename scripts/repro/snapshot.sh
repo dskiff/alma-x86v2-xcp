@@ -5,13 +5,13 @@
 #
 # <build dir> is a Packer output directory (output/alma_<N>_<id>/), with the
 # .vhd, SHA256SUMS, the build evidence and the content digest
-# (content-digest/, written by scripts/finalize.sh). <out dir> gets:
+# (content-digest/, written by scripts/build/finalize.sh). <out dir> gets:
 #   files.sha256    digests of the build directory's files (vhd, evidence)
 #   evidence/       a copy of the build evidence, without the CIS scan's
 #                   full reports (tens of MB; oscap_results.txt has each
 #                   rule's result)
 #   digest/         the content digest: its layout files and a manifest of
-#                   every filesystem (see scripts/image-digest.sh)
+#                   every filesystem (see scripts/build/image-digest.sh)
 #   runner.txt      this host's details (runner-info.sh), to tell runners
 #                   apart in a report
 #
@@ -38,7 +38,7 @@ if [[ ${#disks[@]} -ne 1 ]]; then
   exit 1
 fi
 if [[ ! -f "${build_dir}/content-digest/DIGEST" ]]; then
-  echo "ERROR: ${build_dir} has no content digest (scripts/finalize.sh writes it when it normalizes)" >&2
+  echo "ERROR: ${build_dir} has no content digest (scripts/build/finalize.sh writes it when it normalizes)" >&2
   exit 1
 fi
 

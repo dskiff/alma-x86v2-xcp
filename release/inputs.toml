@@ -1,4 +1,4 @@
-# What goes into each image, by class. scripts/release-inputs.py reads this:
+# What goes into each image, by class. scripts/release/inputs.py reads this:
 #
 #   classify <base> [<head>]  maps the changes between two commits to each
 #                             image's classes, and what a change of that
@@ -13,7 +13,9 @@
 # .vhd did, the difference came from outside the repo.
 #
 # A path that no entry matches is Build tooling for every image (hold), and
-# `check` fails on it, so a new file must be added here.
+# `check` fails on it, so a new file must be added here. Scripts are covered
+# by their directory (scripts/guest, build, repro, release), so a new script
+# only needs to go in the right one.
 
 # The images, as the {image} placeholder in a glob expands.
 images = ["alma9", "alma10"]
@@ -23,11 +25,9 @@ images = ["alma9", "alma10"]
 # (So does a revision-only lock bump, to show the image didn't change.)
 reproducibility_check = [
   ".github/workflows/reproducibility.yml",
-  "scripts/boot-test.sh",
-  "scripts/stale-fill.py",
   "scripts/repro/**",
   # Helpers that compare.py and preview.py import.
-  "scripts/release_common.py",
+  "scripts/release/release_common.py",
 ]
 
 [classes.packages]
@@ -108,14 +108,11 @@ lines = [
 globs = ["http/{image}.ks.pkrtpl", "rpms/{image}.repos"]
 default-class = "definition"
 
+# scripts/guest/ holds the scripts Packer runs inside the VM.
 [[paths]]
 globs = [
   "http/storage.ks.pkrtpl",
-  "scripts/seal.sh",
-  "scripts/cis-scan.sh",
-  "scripts/remove-scan-tools.sh",
-  "scripts/check-*.sh",
-  "scripts/collect-evidence.sh",
+  "scripts/guest/**",
 ]
 default-class = "definition"
 
@@ -127,17 +124,9 @@ globs = [
   "devbox.lock",
   "build.sh",
   ".github/actions/setup-build/**",
-  "scripts/finalize*.sh",
-  "scripts/normalize.sh",
-  "scripts/repack-xfs.sh",
-  "scripts/disk.sh",
-  "scripts/lvm-*.py",
-  "scripts/rpmdb-times.py",
-  "scripts/vhd-footer.py",
-  "scripts/image-digest.sh",
-  "scripts/manifest.py",
-  "scripts/serve-rpms.py",
-  "scripts/rpm-lock.py",
+  # scripts/build/ holds the host side: serving the locked packages, and
+  # turning Packer's disk into the normalized VHD.
+  "scripts/build/**",
 ]
 default-class = "tooling"
 
@@ -159,15 +148,11 @@ globs = [
   # verify-iso.sh checks the ISO's signed checksum against these keys.
   "verify-iso.sh",
   "keys/**",
-  "scripts/release-*.sh",
-  # Mints the release App's token for the release and ledger jobs.
-  "scripts/app-token.sh",
-  "scripts/boot-test.sh",
-  "scripts/stale-fill.py",
+  # The Reproducibility workflow's machinery (also listed above).
   "scripts/repro/**",
-  # release-inputs.py, the release.json and ledger scripts, and their helpers.
-  "scripts/release-*.py",
-  "scripts/release_common.py",
+  # The release pipeline: this table's classifier, the release check, the
+  # ledger, release.json, notes and tags, and the release App's token.
+  "scripts/release/**",
   "scripts/tests/**",
   "release/**",
 ]

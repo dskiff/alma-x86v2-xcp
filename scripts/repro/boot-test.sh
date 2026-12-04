@@ -2,7 +2,7 @@
 # Boot a finished image in QEMU, as a clone would first boot, and check it
 # comes up: cloud-init runs from a NoCloud seed, every filesystem mounts, and
 # SSH lets the default user in with the seed's key. The blocks the VHD leaves
-# out read as junk, not zeros, as they can in XCP-ng (scripts/stale-fill.py).
+# out read as junk, not zeros, as they can in XCP-ng (scripts/repro/stale-fill.py).
 # Usage: boot-test.sh <image.vhd>      (needs qemu-system-x86_64, mtools,
 #                                       dosfstools, ssh; KVM if available)
 #
@@ -101,7 +101,7 @@ if ssh_vm 'sudo ausearch -m avc -ts boot 2>/dev/null | grep -q denied'; then
   ssh_vm 'sudo ausearch -m avc -ts boot' >&2 || true
   status=1
 fi
-# No serial console (scripts/seal.sh): not on the kernel command line, no
+# No serial console (scripts/guest/seal.sh): not on the kernel command line, no
 # login prompt on one, and so nothing written to the VM's serial port, by
 # GRUB or by the system.
 cmdline=$(ssh_vm 'cat /proc/cmdline')

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Write a release's title and notes from its assets and the previous release's.
-# Usage: release-notes.sh <work dir>
+# Usage: notes.sh <work dir>
 #
 # The work dir holds:
 #   current/    this release's *.evidence.tar.gz and *.SHA256SUMS
@@ -27,7 +27,7 @@ tag=${TAG:?set TAG to the release tag}
 release=${tag#pre/}
 base=${BASE:-}
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 # Evidence assets are <image>-<AlmaLinux version>-<version>.evidence.tar.gz.
 images=()
@@ -151,7 +151,7 @@ titles=()
   echo
   echo "The images are reproducible: building this release's commit again gives the same \`.vhd\`, byte for byte, so its SHA-256 above is the one to check (\`zstd -d\` the \`.vhd.zst\`, then \`sha256sum\`). See ${readme}."
   echo
-  echo "Each \`.SHA256SUMS\` covers the \`.vhd\` and the \`.vhd.zst\`. Each \`.content-digest\` is the image's content digest (\`scripts/image-digest.sh\`), which a rebuild also reproduces. Each \`.evidence.tar.gz\` holds the build's package list, CIS scan report, content digest manifests and serial log."
+  echo "Each \`.SHA256SUMS\` covers the \`.vhd\` and the \`.vhd.zst\`. Each \`.content-digest\` is the image's content digest (\`scripts/build/image-digest.sh\`), which a rebuild also reproduces. Each \`.evidence.tar.gz\` holds the build's package list, CIS scan report, content digest manifests and serial log."
   echo
   if [[ -z "${base}" ]]; then
     echo "## Package changes"

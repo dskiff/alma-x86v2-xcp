@@ -7,14 +7,14 @@
       metadata revision and comps file and each RPM's path and SHA-256. The
       build evidence lists those packages (`rpm -qa`) in two files:
       packages.txt, the image's, and build-only-packages.txt, those the build
-      installed for itself and removed again (scripts/remove-scan-tools.sh).
+      installed for itself and removed again (scripts/guest/remove-scan-tools.sh).
       Give both: the lockfile holds every package the build installs.
 
   rpm-lock.py check <image> <packages.txt>...
       Check that a locked build installed exactly the packages
       rpms/<image>.lock lists, in the same files as lock: none missing, none
       other, whatever installed them (Anaconda, or a CIS remediation's dnf).
-      scripts/finalize.sh runs it on every locked build.
+      scripts/build/finalize.sh runs it on every locked build.
 
   rpm-lock.py fetch <image> <dir>
       Download what rpms/<image>.lock lists, check each file's SHA-256, and
@@ -54,7 +54,7 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 REPO_NS = {"repo": "http://linux.duke.edu/metadata/repo"}
 COMMON_NS = {"c": "http://linux.duke.edu/metadata/common"}
 USER_AGENT = "alma-x86v2-xcp-rpm-lock"
@@ -170,7 +170,7 @@ def lock(image, paths):
     wanted = installed(paths)
     repos = read_repos(image)
     lines = [
-        f"# The exact packages {image} is built from. Written by scripts/rpm-lock.py",
+        f"# The exact packages {image} is built from. Written by scripts/build/rpm-lock.py",
         "# lock: don't edit by hand. Renovate bumps a repository's revision when its",
         "# metadata changes, and .github/workflows/rpm-lock.yml then rewrites this file.",
         "#",
