@@ -94,7 +94,7 @@ import sys
 from pathlib import Path
 
 import release_common
-from release_common import fail, git, load, parse_runner, read_sums
+from release_common import fail, gh, gh_exists, gh_text, git, load, parse_runner, read_sums
 
 HERE = Path(__file__).resolve().parent
 LABEL = "image-change-expected"
@@ -740,32 +740,7 @@ def alert_body(result: dict, label: str) -> tuple[str, str]:
     return "\n".join(lines) + "\n", fingerprint
 
 
-# GitHub, through gh
-
-
-def gh(method: str, path: str, body: object = None) -> object:
-    cmd = ["gh", "api", "--method", method, path]
-    if body is not None:
-        cmd += ["--input", "-"]
-    p = subprocess.run(cmd, input=None if body is None else json.dumps(body), capture_output=True, text=True)
-    if p.returncode != 0:
-        raise RuntimeError(f"gh api {method} {path}: {p.stderr.strip() or p.stdout.strip()}")
-    return json.loads(p.stdout) if p.stdout.strip() else None
-
-
-def gh_exists(path: str) -> bool:
-    """Whether a GET finds the resource: False on a 404, an error on anything else that fails."""
-    p = subprocess.run(["gh", "api", path], capture_output=True, text=True)
-    if p.returncode == 0:
-        return True
-    if "HTTP 404" in p.stderr:
-        return False
-    raise RuntimeError(f"gh api {path}: {p.stderr.strip()}")
-
-
-def gh_text(path: str) -> str:
-    p = subprocess.run(["gh", "api", path], capture_output=True, text=True)
-    return p.stdout if p.returncode == 0 else ""
+# GitHub, through gh (release_common's client)
 
 
 def open_issue(repo: str, label: str) -> dict | None:

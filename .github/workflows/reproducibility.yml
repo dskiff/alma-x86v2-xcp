@@ -198,8 +198,9 @@ jobs:
           pattern: repro-${{ matrix.image }}-*
           path: ${{ runner.temp }}/snapshots
 
-      # The whole report goes to the log; the step summary gets as much as
-      # fits in its 1 MiB. Fails when the VHDs or their content digests differ.
+      # The whole report goes to the log; compare.py puts as much as fits in
+      # the step summary's 1 MiB there. Fails when the VHDs or their content
+      # digests differ.
       - name: Compare
         run: |
           snapshots="${RUNNER_TEMP}/snapshots"
@@ -208,11 +209,8 @@ jobs:
             sed 's/^/  /' "${snapshots}/repro-${IMAGE}-${build}/runner.txt"
           done
           status=0
-          python3 scripts/repro/compare.py --check \
-            "${snapshots}/repro-${IMAGE}-a" "${snapshots}/repro-${IMAGE}-b" \
-            >"${RUNNER_TEMP}/report.md" || status=$?
-          cat "${RUNNER_TEMP}/report.md"
-          head -c 1000000 "${RUNNER_TEMP}/report.md" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/repro/compare.py --check --summary "$GITHUB_STEP_SUMMARY" \
+            "${snapshots}/repro-${IMAGE}-a" "${snapshots}/repro-${IMAGE}-b" || status=$?
           if (( status != 0 )); then
             echo "::error::The two ${IMAGE} builds differ; the report lists what differs"
           fi
@@ -245,23 +243,13 @@ jobs:
 
       # ledger.jsonl on the orphan branch image-digests
       # (scripts/release-ledger.py). Before the first release writes it, the
-      # branch doesn't exist and every image's outcome is unknown.
+      # branch doesn't exist, the ledger is empty and every image's outcome
+      # is unknown. Any other failure to read it fails the job.
       - name: Fetch the ledger
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          ledger="${RUNNER_TEMP}/ledger.jsonl"
-          if gh api -H "Accept: application/vnd.github.raw+json" \
-              "repos/${GITHUB_REPOSITORY}/contents/ledger.jsonl?ref=image-digests" \
-              >"${ledger}" 2>"${RUNNER_TEMP}/ledger.err"; then
-            echo "The ledger has $(wc -l <"${ledger}") entries."
-          elif grep -q "HTTP 404" "${RUNNER_TEMP}/ledger.err"; then
-            rm -f "${ledger}"
-            echo "::warning::There's no image-digests ledger yet; nothing to compare with"
-          else
-            cat "${RUNNER_TEMP}/ledger.err" >&2
-            exit 1
-          fi
+          GH_REPO: ${{ github.repository }}
+        run: python3 scripts/release-ledger.py fetch "${RUNNER_TEMP}/ledger.jsonl"
 
       # Labels come from the API, not the event, so that re-running this job
       # after labelling the PR sees the label.

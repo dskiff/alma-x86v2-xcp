@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -66,6 +67,63 @@ class ParseRunnerTest(unittest.TestCase):
     def test_parse_runner(self):
         text = "image_os: ubuntu26\nno separator\nqemu: 10.1: extra\n"
         self.assertEqual(common.parse_runner(text), {"image_os": "ubuntu26", "qemu": "10.1: extra"})
+
+
+class GhTest(unittest.TestCase):
+    """The gh api client, against a stand-in gh that answers what GH_FAKE says."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        gh = self.dir / "gh"
+        # $GH_FAKE is "<exit> <stdout> <stderr>"; it saves its arguments and stdin.
+        gh.write_text(
+            "#!/bin/sh\n"
+            'printf "%s\\n" "$@" >"$(dirname "$0")/args"\n'
+            'case "$*" in *--input*) cat >"$(dirname "$0")/stdin" ;; esac\n'
+            "set -- $GH_FAKE\n"
+            'printf "%s" "$2"\n'
+            'printf "%s" "$3" | tr _ " " >&2\n'
+            'exit "$1"\n'
+        )
+        gh.chmod(0o755)
+        self.old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{self.dir}{os.pathsep}{self.old_path}"
+
+    def tearDown(self):
+        os.environ["PATH"] = self.old_path
+        os.environ.pop("GH_FAKE", None)
+
+    def fake(self, status: int, stdout: str, stderr: str = "") -> None:
+        os.environ["GH_FAKE"] = f"{status} {stdout or '-'} {stderr or '-'}"
+
+    def test_success(self):
+        self.fake(0, '{"a":1}')
+        self.assertEqual(common.gh_call("POST", "repos/o/r/x", {"b": 2}), (200, {"a": 1}))
+        args = (self.dir / "args").read_text().split("\n")
+        self.assertEqual(args[:6], ["api", "--method", "POST", "repos/o/r/x", "--input", "-"])
+        self.assertEqual((self.dir / "stdin").read_text(), '{"b": 2}')
+
+    def test_http_error(self):
+        self.fake(1, '{"message":"Not_Found"}', "gh:_Not_Found_(HTTP_404)")
+        self.assertEqual(common.gh_call("GET", "x"), (404, {"message": "Not_Found"}))
+        self.assertFalse(common.gh_exists("x"))
+        self.assertEqual(common.gh_text("x"), "")
+        with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
+            common.gh("GET", "x")
+
+    def test_failure_without_a_status(self):
+        self.fake(1, "", "error_connecting_to_api.github.com")
+        with self.assertRaisesRegex(RuntimeError, "error connecting"):
+            common.gh_call("GET", "x")
+        with self.assertRaises(RuntimeError):
+            common.gh_exists("x")
+        self.assertEqual(common.gh_text("x"), "")
+
+    def test_text(self):
+        self.fake(0, "line")
+        self.assertEqual(common.gh_call("GET", "x", text=True, accept=common.RAW), (200, "line"))
+        self.assertIn(f"Accept: {common.RAW}", (self.dir / "args").read_text())
+        self.assertEqual(common.gh_text("x"), "line")
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -141,3 +142,257 @@ class Moved(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# A stand-in for gh on PATH: answers gh api calls from GitHub's Git database
+# and contents APIs, for one repository, out of a JSON state file. Errors come
+# back the way gh reports them: the body on stdout, "gh: <message> (HTTP
+# <status>)" on stderr, exit 1. So append and fetch run end to end, through
+# release_common's client, the way they do against GitHub.
+FAKE_GH = r"""
+import base64, hashlib, json, os, sys
+
+state_path = os.environ["FAKE_GH_STATE"]
+with open(state_path) as f:
+    st = json.load(f)
+args = sys.argv[1:]
+assert args[0] == "api", args
+args = args[1:]
+method, path, accept, body = "GET", None, None, None
+i = 0
+while i < len(args):
+    a = args[i]
+    if a == "--method":
+        method = args[i + 1]; i += 2
+    elif a == "-H":
+        accept = args[i + 1]; i += 2
+    elif a == "--input":
+        body = json.load(sys.stdin); i += 2
+    else:
+        path = a; i += 1
+st["calls"].append([method, path])
+prefix = "repos/owner/repo/"
+assert path.startswith(prefix), path
+path = path[len(prefix):]
+
+
+def save():
+    with open(state_path, "w") as f:
+        json.dump(st, f)
+
+
+def answer(data, status=200, message=""):
+    save()
+    print(json.dumps(data))
+    if status >= 300:
+        print(f"gh: {message} (HTTP {status})", file=sys.stderr)
+        sys.exit(1)
+    sys.exit(0)
+
+
+def sha(obj):
+    return hashlib.sha1(json.dumps(obj, sort_keys=True).encode()).hexdigest()
+
+
+def tree_file(tree_sha, name):
+    for t in st["trees"][tree_sha]:
+        if t["path"] == name:
+            return st["blobs"][t["sha"]]
+    return None
+
+
+def commit(parent, files):
+    entries = {}
+    if parent:
+        for t in st["trees"][st["commits"][parent]["tree"]]:
+            entries[t["path"]] = t
+    for name, content in files.items():
+        b = sha(content); st["blobs"][b] = content
+        entries[name] = {"path": name, "mode": "100644", "type": "blob", "sha": b}
+    tree = sorted(entries.values(), key=lambda t: t["path"])
+    t = sha(tree); st["trees"][t] = tree
+    c = {"tree": t, "parents": [parent] if parent else [], "message": "x"}
+    s = sha([c, len(st["commits"])]); st["commits"][s] = c
+    return s
+
+
+ref = "heads/image-digests"
+head = st["refs"].get(ref)
+not_found = {"message": "Not Found", "status": "404"}
+
+if path == "contents/ledger.jsonl?ref=image-digests":
+    assert accept == "Accept: application/vnd.github.raw+json", accept
+    text = tree_file(st["commits"][head]["tree"], "ledger.jsonl") if head else None
+    if text is None:
+        answer(not_found, 404, "Not Found")
+    save(); sys.stdout.write(text); sys.exit(0)
+if path == "git/ref/" + ref:
+    if not head:
+        answer(not_found, 404, "Not Found")
+    answer({"ref": "refs/" + ref, "object": {"sha": head}})
+if path.startswith("git/commits/"):
+    c = st["commits"][path.rsplit("/", 1)[1]]
+    answer({"tree": {"sha": c["tree"]}, "parents": [{"sha": p} for p in c["parents"]]})
+if path.startswith("git/trees/") and method == "GET":
+    answer({"tree": st["trees"][path.rsplit("/", 1)[1]]})
+if path.startswith("git/blobs/"):
+    content = st["blobs"][path.rsplit("/", 1)[1]]
+    answer({"content": base64.b64encode(content.encode()).decode(), "encoding": "base64"})
+if path == "git/trees" and method == "POST":
+    entries = {}
+    if "base_tree" in body:
+        for t in st["trees"][body["base_tree"]]:
+            entries[t["path"]] = t
+    for t in body["tree"]:
+        b = sha(t["content"]); st["blobs"][b] = t["content"]
+        entries[t["path"]] = {"path": t["path"], "mode": t["mode"], "type": "blob", "sha": b}
+    tree = sorted(entries.values(), key=lambda t: t["path"])
+    t = sha(tree); st["trees"][t] = tree
+    answer({"sha": t}, 201)
+if path == "git/commits" and method == "POST":
+    c = {"tree": body["tree"], "parents": body["parents"], "message": body["message"]}
+    s = sha([c, len(st["commits"])]); st["commits"][s] = c
+    answer({"sha": s}, 201)
+if method in ("POST", "PATCH") and (path == "git/refs" or path == "git/refs/" + ref):
+    if st["ruleset"]:
+        answer({"message": "Repository rule violations found\n\nCannot update this protected ref."}, 422, "Rule")
+    if st["race"]:
+        # Another run appends between this one's read and its update.
+        st["race"] -= 1
+        line = st["race_line"]
+        old = tree_file(st["commits"][head]["tree"], "ledger.jsonl") if head else None
+        head = st["refs"][ref] = commit(head, {"ledger.jsonl": (old or "") + line})
+    if method == "POST":
+        if head:
+            answer({"message": "Reference already exists"}, 422, "Reference already exists")
+        st["refs"][ref] = body["sha"]
+        answer({"ref": "refs/" + ref, "object": {"sha": body["sha"]}})
+    assert body["force"] is False
+    if st["commits"][body["sha"]]["parents"] != [head]:
+        answer({"message": "Update is not a fast forward"}, 422, "Update is not a fast forward")
+    st["refs"][ref] = body["sha"]
+    answer({"ref": "refs/" + ref, "object": {"sha": body["sha"]}})
+answer({"message": "unexpected " + method + " " + path}, 500, "unexpected")
+"""
+
+
+class FakeGitHub(unittest.TestCase):
+    """append and fetch, end to end against FAKE_GH."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        gh = bin_dir / "gh"
+        gh.write_text(f"#!{sys.executable}\n{FAKE_GH}")
+        gh.chmod(0o755)
+        self.state = self.dir / "state.json"
+        self.write_state(
+            {"refs": {}, "commits": {}, "trees": {}, "blobs": {}, "calls": [], "ruleset": False, "race": 0}
+        )
+        self.env = {
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "FAKE_GH_STATE": str(self.state),
+            "GH_TOKEN": "token",
+            "GH_REPO": "owner/repo",
+        }
+
+    def write_state(self, st: dict) -> None:
+        self.state.write_text(json.dumps(st))
+
+    def read_state(self) -> dict:
+        return json.loads(self.state.read_text())
+
+    def run_script(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=self.env)
+
+    def entries_file(self, *entries: dict[str, object]) -> str:
+        path = self.dir / f"entries-{len(list(self.dir.iterdir()))}.jsonl"
+        path.write_text(rl.dump(list(entries)))
+        return str(path)
+
+    def ledger(self) -> str:
+        out = self.dir / "ledger.jsonl"
+        p = self.run_script("fetch", str(out))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return out.read_text()
+
+    def files_on_branch(self) -> list[str]:
+        st = self.read_state()
+        head = st["refs"]["heads/image-digests"]
+        return [t["path"] for t in st["trees"][st["commits"][head]["tree"]]]
+
+    def test_fetch_before_the_first_release_is_empty(self):
+        self.assertEqual(self.ledger(), "")
+
+    def test_append_creates_the_branch_then_appends(self):
+        p = self.run_script("append", self.entries_file(entry()))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.files_on_branch(), ["README.md", "ledger.jsonl"])
+        self.assertEqual(self.ledger(), rl.dump([entry()]))
+
+        second = entry(source="check", tag=None, run_url=RUN_URL + "4")
+        p = self.run_script("append", self.entries_file(second))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.ledger(), rl.dump([entry(), second]))
+        st = self.read_state()
+        head = st["commits"][st["refs"]["heads/image-digests"]]
+        self.assertEqual(len(head["parents"]), 1, "appends on top of the branch, never replacing it")
+
+    def test_an_entry_the_ledger_has_is_not_appended_again(self):
+        path = self.entries_file(entry())
+        self.assertEqual(self.run_script("append", path).returncode, 0)
+        p = self.run_script("append", path)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("nothing to append", p.stdout)
+        self.assertEqual(self.ledger(), rl.dump([entry()]))
+
+    def test_starts_again_when_the_branch_moves(self):
+        self.assertEqual(self.run_script("append", self.entries_file(entry())).returncode, 0)
+        theirs = entry(source="check", tag=None, run_url=RUN_URL + "5")
+        st = self.read_state()
+        st["race"], st["race_line"] = 1, rl.dump([theirs])
+        self.write_state(st)
+
+        ours = entry(source="check", tag=None, run_url=RUN_URL + "6")
+        p = self.run_script("append", self.entries_file(ours))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("moved while appending", p.stderr)
+        self.assertEqual(self.ledger(), rl.dump([entry(), theirs, ours]))
+
+    def test_a_refused_update_fails_with_githubs_message(self):
+        st = self.read_state()
+        st["ruleset"] = True
+        self.write_state(st)
+        p = self.run_script("append", self.entries_file(entry()))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("HTTP 422", p.stderr)
+        self.assertIn("Repository rule violations", p.stderr)
+        self.assertNotIn("heads/image-digests", self.read_state()["refs"])
+
+    def test_refuses_to_append_to_a_ledger_that_does_not_parse(self):
+        self.assertEqual(self.run_script("append", self.entries_file(entry())).returncode, 0)
+        st = self.read_state()
+        st["race"], st["race_line"] = 1, "not json\n"
+        self.write_state(st)
+        p = self.run_script("append", self.entries_file(entry(source="check", tag=None)))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("image-digests:ledger.jsonl:2", p.stderr)
+
+    def test_other_failures_fail_fetch(self):
+        env = {**self.env, "PATH": f"{self.dir / 'nothing'}{os.pathsep}/usr/bin:/bin"}
+        (self.dir / "nothing").mkdir()
+        (self.dir / "nothing" / "gh").write_text("#!/bin/sh\necho 'gh: Server Error (HTTP 502)' >&2\nexit 1\n")
+        (self.dir / "nothing" / "gh").chmod(0o755)
+        out = self.dir / "ledger.jsonl"
+        p = subprocess.run([sys.executable, str(SCRIPT), "fetch", str(out)], capture_output=True, text=True, env=env)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("HTTP 502", p.stderr)
+        self.assertFalse(out.exists())
+
+    def test_needs_a_token(self):
+        self.env.pop("GH_TOKEN")
+        p = self.run_script("fetch", str(self.dir / "out"))
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("GH_TOKEN", p.stderr)

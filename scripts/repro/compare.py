@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
 """Report every difference between two snapshots of the same image's build.
 
-Usage: compare.py [--check] <snapshot A> <snapshot B>
+Usage: compare.py [--check] [--summary FILE] <snapshot A> <snapshot B>
 
 The snapshots are scripts/repro/snapshot.sh's output directories. The
 report (Markdown) goes to stdout. With --check, it exits 1 when the two
 builds' VHDs differ, byte for byte or in their content digests
-(scripts/image-digest.sh), and 0 when both match; without, it always exits 0.
-The content digest says which part of the image differs; the VHD's bytes are
-what a release publishes.
+(scripts/image-digest.sh), and 0 when both match, and says what differs in
+one line on stderr; without, it always exits 0. The content digest says which
+part of the image differs; the VHD's bytes are what a release publishes.
+
+With --summary, the report is also appended to FILE (a workflow step's
+$GITHUB_STEP_SUMMARY), cut to fit what's left of GitHub's 1 MiB limit for it;
+stdout (the job's log) still gets all of it.
 """
 
+import argparse
+import contextlib
 import difflib
+import io
 import json
 import os
 import sys
@@ -32,6 +39,10 @@ EXPECTED = {
 }
 DIFF_LINES = 60
 MTIME_EXAMPLES = 40
+# GitHub's limit on one step's summary, less room for the note that the
+# report was cut.
+SUMMARY_LIMIT = 1024 * 1024 - 1024
+CUT_NOTE = "\n_The report is cut here to fit the step summary; the job's log has all of it._\n"
 
 
 def read(path: str) -> str:
@@ -174,15 +185,8 @@ def file_sums(snapshot: str) -> dict:
     return read_sums(os.path.join(snapshot, "files.sha256"), missing_ok=True)
 
 
-def main() -> None:
-    args = sys.argv[1:]
-    check = bool(args) and args[0] == "--check"
-    if check:
-        args = args[1:]
-    if len(args) != 2:
-        sys.exit("Usage: compare.py [--check] <snapshot A> <snapshot B>")
-    a_dir, b_dir = args
-
+def report(a_dir: str, b_dir: str) -> tuple[bool, bool]:
+    """Print the report; return whether the content digests and the VHDs match."""
     print("# Reproducibility report")
 
     section("Content digest")
@@ -233,7 +237,49 @@ def main() -> None:
     for fs in sorted(listdir(os.path.join(a_dir, manifests)) | listdir(os.path.join(b_dir, manifests))):
         filesystem(a_dir, b_dir, fs)
 
-    if check and not (same and same_vhd):
+    return same, same_vhd
+
+
+def append_summary(path: str, report: str) -> None:
+    """Append as much of the report as fits in the step summary's limit, at a
+    line boundary, closing a code block the cut leaves open."""
+    used = os.path.getsize(path) if os.path.exists(path) else 0
+    data = report.encode("utf-8")
+    room = SUMMARY_LIMIT - used
+    if len(data) > room:
+        cut = data[: max(room, 0)]
+        cut = cut[: cut.rfind(b"\n") + 1]
+        text = cut.decode("utf-8", errors="ignore")
+        if sum(1 for line in text.splitlines() if line.startswith("```")) % 2:
+            text += "```\n"
+        report = text + CUT_NOTE
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(report)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    p.add_argument("--check", action="store_true", help="exit 1 when the VHDs or their content digests differ")
+    p.add_argument("--summary", metavar="FILE", help="also append the report, cut to fit, to this step summary")
+    p.add_argument("a_dir", metavar="A")
+    p.add_argument("b_dir", metavar="B")
+    args = p.parse_args()
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        same, same_vhd = report(args.a_dir, args.b_dir)
+    sys.stdout.write(out.getvalue())
+    sys.stdout.flush()
+    if args.summary:
+        append_summary(args.summary, out.getvalue())
+
+    if args.check and not (same and same_vhd):
+        what = []
+        if not same_vhd:
+            what.append("the VHDs aren't byte for byte identical")
+        if not same:
+            what.append("the content digests differ")
+        print(f"compare.py: {' and '.join(what)}", file=sys.stderr)
         sys.exit(1)
 
 
