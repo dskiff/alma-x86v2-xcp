@@ -31,8 +31,9 @@
 # otherwise release old code under today's version. That fails a manual run;
 # for the Release check it means a later release already covers the commit.
 #
-# Output: release, prerelease (true/false), date (YYYYMMDD), base (a tag, or
-# empty) and reasons (one per line). Needs the base's tag in the local clone.
+# Output: release (true/false), date (YYYYMMDD), base (a tag, or empty) and
+# reasons (one per line). Needs the base's tag in the local clone. A run makes
+# a pre-release exactly when it isn't on main; release.yml goes by the ref.
 
 set -eux -o pipefail
 
@@ -126,7 +127,6 @@ fi
 delimiter="EOF_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 {
   echo "release=${release}"
-  echo "prerelease=${prerelease}"
   echo "date=${today}"
   echo "base=${base}"
   echo "reasons<<${delimiter}"

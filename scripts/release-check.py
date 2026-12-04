@@ -18,10 +18,10 @@ script does everything after the builds:
       The number of the oldest open issue with the label, or nothing.
 
   release-check.py decide --base-dir DIR --base-tag TAG --base-commit SHA --head SHA
-                          --commits FILE --snapshots DIR [--ledger FILE]
-                          [--release-rebuild DIR] [--failures FILE] [--drift-open N]
-                          [--approve REASON] [--run-url URL]
-                          [--summary FILE] > outcome.json
+                          --commits FILE --snapshots DIR --ledger FILE
+                          --failures FILE --run-url URL --summary FILE
+                          [--release-rebuild DIR] [--drift-open N]
+                          [--approve REASON] > outcome.json
       The verdict for each image, the run's outcome, the alerts to raise and
       to clear, and when it releases, the reasons for the release notes.
 
@@ -198,7 +198,8 @@ def one_line(text: str | None) -> str:
 
 
 def read_snapshot(snapshot: Path) -> dict | None:
-    """A build's .vhd SHA-256, content digest, runner and AlmaLinux version (scripts/repro/snapshot.sh).
+    """A build's .vhd SHA-256, content digest, runner and AlmaLinux version (scripts/repro/snapshot.sh,
+    and runner.txt from scripts/repro/runner-info.sh).
 
     None when the snapshot isn't there or is incomplete: the build didn't finish.
     """
@@ -210,14 +211,18 @@ def read_snapshot(snapshot: Path) -> dict | None:
     if len(vhd) != 1:
         fail(f"{sums} doesn't list exactly one .vhd")
     runner = snapshot / "runner.txt"
+    if not runner.is_file():
+        fail(f"{snapshot} has no runner.txt")
     os_release = snapshot / "evidence" / "os-release"
     m = re.search(r'^VERSION_ID="?([0-9]+\.[0-9]+)"?$', os_release.read_text(), re.M) if os_release.is_file() else None
+    if m is None:
+        fail(f"{os_release} has no VERSION_ID")
     return {
         "vhd_sha256": vhd[0],
         "content_digest": digest.read_text().strip(),
-        "runner": release_json.parse_runner(runner.read_text()) if runner.is_file() else None,
+        "runner": release_json.parse_runner(runner.read_text()),
         # For the ledger entry.
-        "almalinux": m.group(1) if m else None,
+        "almalinux": m.group(1),
     }
 
 
@@ -225,15 +230,14 @@ def read_base(directory: Path, tag: str) -> dict[str, dict]:
     """The release's .vhd SHA-256, content digest and runner per image, from its assets."""
     out = {}
     for image, files in release_json.assets_by_image(str(directory), tag).items():
-        if "sums" not in files or "digest" not in files:
-            fail(f"{tag} has no .SHA256SUMS or .content-digest for {image}: it predates the content digest")
+        for kind in ("sums", "digest", "evidence"):
+            if kind not in files:
+                fail(f"{tag} has no {kind} asset for {image}")
         sums = release_json.read_sums(files["sums"])
         vhd = [d for n, d in sums.items() if n.endswith(".vhd")]
         if len(vhd) != 1:
             fail(f"{files['sums']} doesn't have exactly one .vhd digest")
-        runner = None
-        if "evidence" in files:
-            runner, _ = release_json.from_evidence(files["evidence"])
+        runner, _ = release_json.from_evidence(files["evidence"])
         out[image] = {
             "vhd_sha256": vhd[0],
             "content_digest": release_json.read_digest(files["digest"]),
@@ -320,16 +324,14 @@ def content_differences(a: Path, b: Path) -> dict:
     return {"parts": parts, "paths": paths}
 
 
-def runner_diff(a: dict | None, b: dict | None) -> dict | None:
-    """The runner details that differ between two builds, split into tools and host; None if either wasn't recorded."""
-    if a is None or b is None:
-        return None
+def runner_diff(a: dict, b: dict) -> dict:
+    """The runner details that differ between two builds, split into tools and host."""
     diff = [(k, a.get(k, "missing"), b.get(k, "missing")) for k in dict.fromkeys([*a, *b]) if a.get(k) != b.get(k)]
     return {"tools": [d for d in diff if TOOL_KEYS.match(d[0])], "host": [d for d in diff if not TOOL_KEYS.match(d[0])]}
 
 
-def disk_tools_moved(a: dict | None, b: dict | None) -> list[tuple[str, str, str]] | None:
-    """The runner's own tools that write the disk and differ between two builds; None if either wasn't recorded.
+def disk_tools_moved(a: dict, b: dict) -> list[tuple[str, str, str]]:
+    """The runner's own tools that write the disk and differ between two builds.
 
     Packer comes from devbox.json, and a tool whose path is in /nix/store on
     both sides from devbox.lock: when those differ, a commit changed the pin,
@@ -337,9 +339,6 @@ def disk_tools_moved(a: dict | None, b: dict | None) -> list[tuple[str, str, str
     and the runner image matter only for a tool that still comes from Ubuntu.
     """
     diff = runner_diff(a, b)
-    if diff is None:
-        return None
-    assert a is not None and b is not None
     nix = {
         tool
         for tool, paths in PINNED_PATHS.items()
@@ -357,20 +356,16 @@ def disk_tools_moved(a: dict | None, b: dict | None) -> list[tuple[str, str, str
     return [d for d in diff["tools"] if not ignored(d[0])]
 
 
-def drift_kind(content_differs: bool, diff: dict | None) -> str:
+def drift_kind(content_differs: bool, diff: dict) -> str:
     """The drift report's sub-class, from the runner tools only."""
     layout = "content differs" if content_differs else "layout only"
-    if diff is None:
-        return f"runner not recorded, {layout}"
     if diff["tools"]:
         return f"runner tools changed, {layout}"
     return f"no runner tool changed, {layout}: nondeterminism, a date dependency, or the host"
 
 
-def describe_runner(diff: dict | None, a: str, b: str) -> tuple[list[str], list[str]]:
+def describe_runner(diff: dict, a: str, b: str) -> tuple[list[str], list[str]]:
     """Report lines for a runner diff: (tool lines, host lines). Host lines are context, left out of fingerprints."""
-    if diff is None:
-        return [f"Can't compare runners: {a} or {b} wasn't recorded"], []
     tools = [f"Runner tool: {k} was {x} on {a}, {y} on {b}" for k, x, y in diff["tools"]]
     host = [f"Host: {k} was {x} on {a}, {y} on {b}" for k, x, y in diff["host"]]
     if not tools:
@@ -400,7 +395,7 @@ def first_builds(ledger: list[dict], image: str) -> dict[str, dict]:
     """
     first: dict[str, dict] = {}
     for e in ledger:
-        if e.get("kind") == "build" and e["image"] == image:
+        if e["image"] == image:
             prev = first.get(e["commit"])
             if prev is None or e["recorded_at"] < prev["recorded_at"]:
                 first[e["commit"]] = e
@@ -426,7 +421,7 @@ def steps(tag: str, base: dict, build: dict, commits: list[dict], first: dict[st
                     "index": n,
                     "vhd_sha256": e["vhd_sha256"],
                     "content_digest": e["content_digest"],
-                    "runner": e.get("runner"),
+                    "runner": e["runner"],
                 }
             )
     points.append({"name": f"main's head ({commits[-1]['sha'][:12]})", "index": len(commits) - 1, **build})
@@ -537,7 +532,7 @@ def judge(
         out["message"] = message
         return out
 
-    def runner_lines(diff: dict | None, a: str, b: str) -> None:
+    def runner_lines(diff: dict, a: str, b: str) -> None:
         tools, host = describe_runner(diff, a, b)
         out["details"] += tools
         out["context"] += host
@@ -594,7 +589,7 @@ def judge(
     if same_commit or (earlier is not None and earlier["vhd_sha256"] != build["vhd_sha256"]):
         ref = base if same_commit else earlier
         name = f"{tag}'s build" if same_commit else "its first build"
-        diff = runner_diff(ref["runner"] if same_commit else earlier.get("runner"), build["runner"])
+        diff = runner_diff(ref["runner"], build["runner"])
         out["drift_kind"] = drift_kind(ref["content_digest"] != build["content_digest"], diff)
         runner_lines(diff, name, "this build")
         return verdict(
@@ -733,7 +728,7 @@ def alert_body(result: dict, label: str) -> tuple[str, str]:
     key = json.dumps([result["base"]["tag"], [(i["image"], i["message"], i["details"]) for i in images]])
     fingerprint = hashlib.sha256(key.encode()).hexdigest()[:16]
     lines = [
-        f"Run: {result['run_url'] or 'unknown'}",
+        f"Run: {result['run_url']}",
         f"Main's head `{result['head']}` against {result['base']['tag']}.",
         "",
     ]
@@ -807,7 +802,7 @@ def comment(repo: str, issue: dict, text: str, fingerprint: str) -> None:
 
 
 def alert(result: dict, repo: str) -> None:
-    run = result["run_url"] or "unknown"
+    run = result["run_url"]
     for label, meta in ALERTS.items():
         if not gh_exists(f"repos/{repo}/labels/{label}"):
             gh(
@@ -924,16 +919,15 @@ def run_failures(repo: str, run_id: str) -> list[dict]:
 def cmd_decide(args: argparse.Namespace) -> int:
     base = read_base(args.base_dir, args.base_tag)
     commits = json.loads(args.commits.read_text())
-    failures = json.loads(args.failures.read_text()) if args.failures and args.failures.is_file() else []
+    failures = json.loads(args.failures.read_text())
     ledger: list[dict] = []
-    if args.ledger:
-        try:
-            ledger = release_ledger.parse_ledger(args.ledger.read_text(), str(args.ledger))
-        except SystemExit:
-            print(
-                "::warning::The image-digests ledger doesn't parse; every change since the release is judged as one",
-                file=sys.stderr,
-            )
+    try:
+        ledger = release_ledger.parse_ledger(args.ledger.read_text(), str(args.ledger))
+    except SystemExit:
+        print(
+            "::warning::The image-digests ledger doesn't parse; every change since the release is judged as one",
+            file=sys.stderr,
+        )
     table = release_inputs.Table.load(args.repo / "release" / "inputs.toml")
     titles = {c: v["title"] for c, v in table.classes.items()}
     rules = {c: v["rule"] for c, v in table.classes.items()}
@@ -982,9 +976,8 @@ def cmd_decide(args: argparse.Namespace) -> int:
         "failures": [f for f in failures if f["kind"] == "other"],
     }
     text = summary(result)
-    if args.summary:
-        with args.summary.open("a", encoding="utf-8") as f:
-            f.write(text)
+    with args.summary.open("a", encoding="utf-8") as f:
+        f.write(text)
     print(text, file=sys.stderr)
     json.dump(result, sys.stdout, indent=2)
     print()
@@ -1036,12 +1029,14 @@ def main() -> int:
     x.add_argument("--commits", type=Path, required=True, help="release-check.py commits BASE HEAD")
     x.add_argument("--snapshots", type=Path, required=True, help="directory with check-<image> snapshots")
     x.add_argument("--release-rebuild", type=Path, help="directory with the daily rebuild-<image> snapshots")
-    x.add_argument("--failures", type=Path, help="release-check.py failures")
-    x.add_argument("--ledger", type=Path, help="ledger.jsonl: the builds of main's commits since the release")
+    x.add_argument("--failures", type=Path, required=True, help="release-check.py failures")
+    x.add_argument(
+        "--ledger", type=Path, required=True, help="ledger.jsonl: the builds of main's commits since the release"
+    )
     x.add_argument("--drift-open", type=int, help="the number of an open drift issue")
     x.add_argument("--approve", help="release whatever differs, with this reason (accept-drift)")
-    x.add_argument("--run-url")
-    x.add_argument("--summary", type=Path, help="append the Markdown summary to this file")
+    x.add_argument("--run-url", required=True)
+    x.add_argument("--summary", type=Path, required=True, help="append the Markdown summary to this file")
 
     a = sub.add_parser("alert")
     a.add_argument("outcome", type=Path)

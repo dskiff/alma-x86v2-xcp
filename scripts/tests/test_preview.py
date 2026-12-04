@@ -51,12 +51,12 @@ class PreviewTest(unittest.TestCase):
             "image": image,
             "vhd_sha256": vhd,
             "content_digest": content,
-            "almalinux": None,
+            "almalinux": "9.7",
             "source": "release",
             "tag": "v0.20261201.0",
-            "run_url": None,
+            "run_url": "https://github.com/owner/repo/actions/runs/1",
             "recorded_at": at,
-            "runner": None,
+            "runner": {"image_os": "ubuntu26"},
         }
         with self.ledger.open("a") as f:
             f.write(json.dumps(entry) + "\n")
