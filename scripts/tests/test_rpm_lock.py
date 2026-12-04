@@ -85,18 +85,29 @@ class SealTest(unittest.TestCase):
         # Same resolution, same file: RPM lock pushes nothing.
         self.assertEqual(self.lockfile.read_text(), text)
 
-    def test_unsealed(self):
+    def test_no_seal_is_stale(self):
         lines = self.lockfile.read_text().splitlines(keepends=True)
         self.lockfile.write_text("".join(lines[:-1]))
-        self.assertEqual(rpm_lock.seal_state("img"), "unsealed")
+        self.assertEqual(rpm_lock.seal_state("img"), "stale")
         status, err = self.sealed()
         self.assertEqual(status, 1)
-        self.assertIn("has no seal", err)
+        self.assertIn("rpms/img.lock is stale", err)
 
-    def test_line_after_the_seal_unseals(self):
+    def test_line_after_the_seal_is_stale(self):
         with self.lockfile.open("a") as f:
             f.write("rpm baseos Packages/x.rpm " + "c" * 64 + " 1\n")
-        self.assertEqual(rpm_lock.seal_state("img"), "unsealed")
+        self.assertEqual(rpm_lock.seal_state("img"), "stale")
+
+    def test_fetch_refuses_an_unsealed_lockfile(self):
+        lines = self.lockfile.read_text().splitlines(keepends=True)
+        self.lockfile.write_text("".join(lines[:-1]))
+        with (
+            mock.patch.dict(os.environ, {"RPM_LOCK_ALLOW_STALE": ""}),
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit),
+        ):
+            rpm_lock.fetch("img", str(self.root / "out"))
+        self.assertFalse((self.root / "out").exists())
 
     def test_fetch_refuses_a_stale_lockfile(self):
         text = self.lockfile.read_text()

@@ -3,9 +3,8 @@
 #
 #   devbox-tools.sh version <devbox.json> <package>
 #       Print the version devbox.json pins <package> to, or nothing (and exit
-#       1) when it doesn't list <package>. Reads both of devbox.json's forms:
-#       a list of "name@version", or an object of name to version or to
-#       {"version": ..., "platforms": [...]}.
+#       1) when it doesn't list <package>. devbox.json's packages are an
+#       object of name to version or to {"version": ..., "platforms": [...]}.
 #
 #   devbox-tools.sh paths <dir> <package>...
 #       Print the store paths <dir>/devbox.lock records for each <package>,
@@ -42,12 +41,7 @@ usage() {
 # The version devbox.json pins <package> to; empty when it isn't listed.
 pinned_version() { # <devbox.json> <package>
   jq -r --arg name "$2" '
-    .packages
-    | if type == "array" then
-        (map(select(startswith($name + "@")) | ltrimstr($name + "@")) | first // "")
-      else
-        (.[$name] // "" | if type == "object" then .version // "" else . end)
-      end' "$1"
+    .packages[$name] // "" | if type == "object" then .version // "" else . end' "$1"
 }
 
 nix_system() {

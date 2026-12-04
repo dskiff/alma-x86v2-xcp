@@ -13,8 +13,7 @@ inputs:
   image:
     description: >-
       The image the job builds (alma9, alma10), whose locked RPMs are cached.
-      Empty for every image with a lockfile in rpms/.
-    default: ""
+    required: true
 
 runs:
   using: composite
@@ -23,26 +22,13 @@ runs:
     # what Renovate bumps), so CI uses the same Packer as `devbox shell`.
     # (HashiCorp's own build: Nix's isn't in its binary cache, Packer's
     # licence being unfree.)
-    #
-    # A checkout whose devbox.json pins xfsprogs (every commit since they
-    # moved to devbox) takes QEMU, xfsprogs and LVM from devbox.lock too. An
-    # older one, such as an earlier release's tag that rebuild.yml rebuilds,
-    # was built with Ubuntu's, so it gets Ubuntu's again: its devbox.json's
-    # QEMU was only ever for `devbox shell`.
     - name: Read tool versions from devbox.json
       id: version
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       run: |
-        tools="${GITHUB_ACTION_PATH}/devbox-tools.sh"
-        packer=$("${tools}" version devbox.json packer)
+        packer=$("${GITHUB_ACTION_PATH}/devbox-tools.sh" version devbox.json packer)
         echo "packer=${packer}" >> "$GITHUB_OUTPUT"
-        if "${tools}" version devbox.json xfsprogs >/dev/null; then
-          echo "host-tools=devbox" >> "$GITHUB_OUTPUT"
-        else
-          echo "::notice::devbox.json doesn't pin xfsprogs: QEMU, xfsprogs and LVM come from Ubuntu, as this commit was built"
-          echo "host-tools=ubuntu" >> "$GITHUB_OUTPUT"
-        fi
 
     # A tag, as in the workflows: .github/workflows/actions.lock pins it, for
     # every workflow that uses this action, and the runner checks that pin.
@@ -60,7 +46,6 @@ runs:
     # restored is trusted: the tarball is checked against its SHA-256, and
     # Nix accepts a path only with the NixOS cache's signature.
     - name: Nix cache key
-      if: steps.version.outputs.host-tools == 'devbox'
       id: nix
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -81,7 +66,6 @@ runs:
     # A tag, as above. An older entry (by the prefix) still serves whatever
     # paths it shares with this one.
     - name: Restore the Nix cache
-      if: steps.version.outputs.host-tools == 'devbox'
       id: nix-restore
       uses: actions/cache/restore@v6.1.0 # zizmor: ignore[unpinned-uses]
       with:
@@ -90,7 +74,6 @@ runs:
         restore-keys: nix-v1-
 
     - name: Install Nix
-      if: steps.version.outputs.host-tools == 'devbox'
       shell: bash
       env:
         NIX_VERSION: ${{ steps.nix.outputs.version }}
@@ -116,7 +99,6 @@ runs:
     # with them too (Ubuntu's xfsprogs and LVM stay installed, for their
     # udev rules, which make /dev/vg0/<lv>).
     - name: QEMU, xfsprogs and LVM from devbox.lock
-      if: steps.version.outputs.host-tools == 'devbox'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -128,9 +110,7 @@ runs:
     # rewritten to hold just this key's paths, so an older entry restored by
     # the prefix doesn't carry its stale ones along.
     - name: Prepare the Nix cache
-      if: >-
-        steps.version.outputs.host-tools == 'devbox'
-        && steps.nix-restore.outputs.cache-hit != 'true'
+      if: steps.nix-restore.outputs.cache-hit != 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -140,9 +120,7 @@ runs:
 
     # A tag, as above.
     - name: Save the Nix cache
-      if: >-
-        steps.version.outputs.host-tools == 'devbox'
-        && steps.nix-restore.outputs.cache-hit != 'true'
+      if: steps.nix-restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6.1.0 # zizmor: ignore[unpinned-uses]
       with:
         path: ${{ steps.nix.outputs.path }}
@@ -150,20 +128,12 @@ runs:
 
     # mtools and dosfstools for the boot test's seed disk, createrepo-c for
     # the local repository scripts/rpm-lock.py builds, zstd for compressing
-    # the release's VHD and for scripts/rpm-lock.py; and for a commit from
-    # before devbox pinned them, Ubuntu's QEMU, LVM and xfsprogs (for
-    # scripts/normalize.sh and scripts/repack-xfs.sh, mkfs.xfs 6.18 or later).
+    # the release's VHD and for scripts/rpm-lock.py.
     - name: Install image tools
       shell: bash
-      env:
-        HOST_TOOLS: ${{ steps.version.outputs.host-tools }}
       run: |
-        packages=(zstd createrepo-c mtools dosfstools)
-        if [[ "${HOST_TOOLS}" == ubuntu ]]; then
-          packages+=(qemu-system-x86 qemu-utils lvm2 xfsprogs)
-        fi
         sudo apt-get update
-        sudo apt-get install -y "${packages[@]}"
+        sudo apt-get install -y zstd createrepo-c mtools dosfstools
 
     - name: Host tool versions
       shell: bash
@@ -196,22 +166,10 @@ runs:
       env:
         IMAGE: ${{ inputs.image }}
       run: |
-        if [[ -n "${IMAGE}" ]]; then
-          images=("${IMAGE}")
-        else
-          mapfile -t images < <(find rpms -maxdepth 1 -name '*.lock' -printf '%f\n' 2>/dev/null | sed 's/\.lock$//' | sort)
-          if [[ ${#images[@]} -eq 0 ]]; then
-            echo "No lockfiles in rpms/: not caching RPMs."
-            echo "enabled=false" >>"${GITHUB_OUTPUT}"
-            exit 0
-          fi
-        fi
-        "${GITHUB_ACTION_PATH}/rpm-cache.sh" key "${HOME}/.cache/alma-x86v2-xcp/rpms" "${images[@]}"
-        echo "images=${images[*]}" >>"${GITHUB_OUTPUT}"
+        "${GITHUB_ACTION_PATH}/rpm-cache.sh" key "${HOME}/.cache/alma-x86v2-xcp/rpms" "${IMAGE}"
 
     # A tag, as above.
     - name: Restore the RPM cache
-      if: steps.rpm-key.outputs.enabled == 'true'
       id: rpm-restore
       uses: actions/cache/restore@v6.1.0 # zizmor: ignore[unpinned-uses]
       with:
@@ -222,24 +180,21 @@ runs:
     # Also checks every restored file against its SHA-256, and keeps only
     # the locked ones, so a saved entry holds one lockfile's packages.
     - name: Fetch the locked RPMs
-      if: steps.rpm-key.outputs.enabled == 'true'
       id: rpm-fill
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
-        IMAGES: ${{ steps.rpm-key.outputs.images }}
+        IMAGE: ${{ inputs.image }}
         RPM_CACHE_DIR: ${{ steps.rpm-key.outputs.path }}
       run: |
-        read -ra images <<<"${IMAGES}"
-        "${GITHUB_ACTION_PATH}/rpm-cache.sh" fill "${RPM_CACHE_DIR}" "${images[@]}"
+        "${GITHUB_ACTION_PATH}/rpm-cache.sh" fill "${RPM_CACHE_DIR}" "${IMAGE}"
 
     # Only a complete entry, and only when the key wasn't there already
     # (entries can't be overwritten). Saved now rather than after the job,
     # so a failed build still leaves the packages cached.
     - name: Save the RPM cache
       if: >-
-        steps.rpm-key.outputs.enabled == 'true'
-        && steps.rpm-restore.outputs.cache-hit != 'true'
+        steps.rpm-restore.outputs.cache-hit != 'true'
         && steps.rpm-fill.outputs.complete == 'true'
       uses: actions/cache/save@v6.1.0 # zizmor: ignore[unpinned-uses]
       with:

@@ -5,8 +5,10 @@ Usage: vhd-footer.py <file.vhd> <epoch> <image>
 
 qemu-img writes the time of conversion and a random unique ID into the VHD
 footer. This sets the time to <epoch> and the ID to one derived from <image>,
-and updates the footer's checksum. A dynamic VHD (qemu's default) holds the
-footer twice, at the start and at the end; both are rewritten and must match.
+and updates the footer's checksum. `qemu-img convert -O vpc` writes a dynamic
+VHD, which holds the footer twice, at the start and at the end; both are
+rewritten and must match. Anything else (a fixed VHD has no copy at the start)
+is refused.
 """
 
 import hashlib
@@ -44,17 +46,16 @@ def main() -> None:
         tail = fix(f.read(FOOTER), timestamp, unique_id)
         f.seek(0)
         head = f.read(FOOTER)
-        dynamic = head[:8] == b"conectix"
-        if dynamic:
-            head = fix(head, timestamp, unique_id)
-            if head != tail:
-                sys.exit("the VHD's two footers differ")
-            f.seek(0)
-            f.write(head)
+        if head[:8] != b"conectix":
+            sys.exit(f"{path}: not a dynamic VHD (no footer copy at the start)")
+        head = fix(head, timestamp, unique_id)
+        if head != tail:
+            sys.exit("the VHD's two footers differ")
+        f.seek(0)
+        f.write(head)
         f.seek(end)
         f.write(tail)
-    kind = "dynamic" if dynamic else "fixed"
-    print(f"{path}: {kind} VHD footer set to time {epoch} and ID {unique_id.hex()}")
+    print(f"{path}: VHD footer set to time {epoch} and ID {unique_id.hex()}")
 
 
 if __name__ == "__main__":
