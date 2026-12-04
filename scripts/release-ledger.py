@@ -11,20 +11,21 @@ ledger bears on what releases, and only the release App may append to it
 (rulesets), never rewrite it.
 
 Usage:
-  release-ledger.py from-release [--tag TAG] [--commit SHA] RELEASE_JSON > entries.jsonl
+  release-ledger.py from-release --tag TAG --commit SHA RELEASE_JSON > entries.jsonl
       One entry per image of a published release (scripts/release-json.py).
-      With --tag or --commit, fails unless the release is that tag, of that
-      commit.
+      Fails unless the release is that tag, of that commit.
   release-ledger.py append ENTRIES
       Appends the entries to the ledger on GitHub, creating the branch the
       first time. Needs GH_TOKEN (contents: write) and GH_REPO (owner/name).
 
 An entry, one line in the file:
   {"schema": 1, "kind": "build", "commit": "<sha>", "image": "alma9",
-   "vhd_sha256": "...", "content_digest": "...", "almalinux": "9.7" or null,
+   "vhd_sha256": "...", "content_digest": "...", "almalinux": "9.7",
    "source": "release" or "check", "tag": "v0.20261207.0" or null,
-   "run_url": "..." or null, "recorded_at": "2026-12-07T09:51:02Z",
-   "runner": {"image_os": ..., ...} or null}
+   "run_url": "...", "recorded_at": "2026-12-07T09:51:02Z",
+   "runner": {"image_os": ..., ...}}
+
+"kind" is always "build"; the ledger has no other kind of entry.
 
 append writes through GitHub's Git database API: it reads the branch's head,
 adds the lines to the file, and moves the branch to a new commit whose parent
@@ -93,10 +94,10 @@ def make_entry(
     vhd_sha256: str,
     content_digest: str,
     source: str,
+    almalinux: str,
+    run_url: str,
+    runner: dict[str, str],
     tag: str | None = None,
-    almalinux: str | None = None,
-    run_url: str | None = None,
-    runner: dict[str, str] | None = None,
 ) -> dict[str, object]:
     entry = {
         "schema": 1,
@@ -119,15 +120,13 @@ def make_entry(
 
 
 def validate(entry: object) -> str | None:
-    """Why an entry is invalid, or None. Entries of kinds other than build only need a schema and kind."""
+    """Why an entry is invalid, or None."""
     if not isinstance(entry, dict):
         return "an entry isn't a JSON object"
     if entry.get("schema") != 1:
         return f"unknown schema {entry.get('schema')!r}"
-    if not isinstance(entry.get("kind"), str):
-        return "an entry has no kind"
-    if entry["kind"] != "build":
-        return None
+    if entry.get("kind") != "build":
+        return f"unknown kind {entry.get('kind')!r}"
     if not SHA1.match(str(entry.get("commit"))):
         return f"commit {entry.get('commit')!r} isn't a full SHA"
     if not re.fullmatch(r"alma[0-9]+", str(entry.get("image"))):
@@ -143,18 +142,17 @@ def validate(entry: object) -> str | None:
     if entry["source"] == "check" and tag is not None:
         return f"a check build has a tag, {tag!r}"
     run_url = entry.get("run_url")
-    if run_url is not None and not (isinstance(run_url, str) and RUN_URL.match(run_url)):
+    if not (isinstance(run_url, str) and RUN_URL.match(run_url)):
         return f"run_url {run_url!r} isn't a workflow run's URL"
     almalinux = entry.get("almalinux")
-    if almalinux is not None and not (isinstance(almalinux, str) and ALMALINUX.match(almalinux)):
+    if not (isinstance(almalinux, str) and ALMALINUX.match(almalinux)):
         return f"almalinux {almalinux!r} isn't X.Y"
     runner = entry.get("runner")
-    if runner is not None:
-        if not isinstance(runner, dict):
-            return "runner isn't a JSON object"
-        for k, v in runner.items():
-            if not RUNNER_KEY.match(k) or not (isinstance(v, str) and RUNNER_VALUE.match(v)):
-                return f"runner {k!r}: {v!r} isn't a short line of printable ASCII"
+    if not isinstance(runner, dict):
+        return "runner isn't a JSON object"
+    for k, v in runner.items():
+        if not RUNNER_KEY.match(k) or not (isinstance(v, str) and RUNNER_VALUE.match(v)):
+            return f"runner {k!r}: {v!r} isn't a short line of printable ASCII"
     if not isinstance(entry.get("recorded_at"), str):
         return "an entry has no recorded_at"
     return None
@@ -178,14 +176,14 @@ def parse_ledger(text: str, where: str) -> list[dict[str, object]]:
     return entries
 
 
-def from_release(path: str, tag: str | None = None, commit: str | None = None) -> list[dict[str, object]]:
+def from_release(path: str, tag: str, commit: str) -> list[dict[str, object]]:
     with open(path, encoding="utf-8") as f:
         release = json.load(f)
     if release.get("schema") != 1:
         fail(f"{path}: unknown schema {release.get('schema')!r}")
-    if tag is not None and release.get("tag") != tag:
+    if release.get("tag") != tag:
         fail(f"{path} is for {release.get('tag')!r}, not {tag}")
-    if commit is not None and release.get("commit") != commit:
+    if release.get("commit") != commit:
         fail(f"{path} is for commit {release.get('commit')!r}, not {commit}")
     return [
         make_entry(
@@ -195,9 +193,9 @@ def from_release(path: str, tag: str | None = None, commit: str | None = None) -
             content_digest=rec["content_digest"],
             source="release",
             tag=release["tag"],
-            almalinux=rec.get("almalinux"),
-            run_url=release.get("run_url"),
-            runner=rec.get("runner"),
+            almalinux=rec["almalinux"],
+            run_url=release["run_url"],
+            runner=rec["runner"],
         )
         for image, rec in release["images"].items()
     ]
@@ -239,7 +237,7 @@ class GitHub:
 
 # What makes two entries the same build record: a re-run of the same job
 # appends nothing twice, while two runs that built the same commit both count.
-KEY = ("kind", "commit", "image", "source", "tag", "run_url", "vhd_sha256", "content_digest")
+KEY = ("commit", "image", "source", "tag", "run_url", "vhd_sha256", "content_digest")
 
 
 def key(entry: dict[str, object]) -> tuple[object, ...]:
@@ -331,8 +329,8 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("from-release")
-    r.add_argument("--tag", help="fail unless release.json is for this tag")
-    r.add_argument("--commit", help="fail unless release.json is for this commit")
+    r.add_argument("--tag", required=True, help="fail unless release.json is for this tag")
+    r.add_argument("--commit", required=True, help="fail unless release.json is for this commit")
     r.add_argument("release_json")
     a = sub.add_parser("append")
     a.add_argument("entries")
