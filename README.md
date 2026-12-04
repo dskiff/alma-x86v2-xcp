@@ -254,9 +254,18 @@ What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
   published bytes, and builds main's head again, which has to match its first
   build. `scripts/release-check.py` has the rules. Drift, a held release and
   a broken build each keep a GitHub issue open, labelled `drift`,
-  `release-held` and `build-broken`. For now it runs in shadow mode: it only
-  reports what it would do, and the Release workflow (the first and third
-  Monday, and ISO changes) still makes the releases.
+  `release-held` and `build-broken`.
+
+Releases are cut by the Release check, not on a schedule. When main's images
+differ from the latest release and every change is explained (above), the
+check calls the Release workflow in the same run, which builds each image
+again and publishes it only if it's the `.vhd` the check built. It releases
+only from main's head, and only if the latest release is still the one it
+compared with; the next check of main waits for it, so a change is never
+released twice. A drift issue left open holds explained changes too, until
+it's closed. To release past drift or a hold, run the Release check by hand
+on main with an `approve` reason. Running the Release workflow by hand still
+releases main as it is, or a pre-release from any other branch.
 
 `release/inputs.toml` sorts every file in the repo by what it can do to an
 image: packages, installer ISO, image definition, build tooling, or not an

@@ -1,40 +1,47 @@
 name: Release
 
 # Builds every image and publishes them as one release, versioned
-# v0.<UTC date>.<patch> (see scripts/release-version.sh). A run releases only
-# when scripts/release-plan.sh finds a reason to:
-#   - scheduled: the first and third Monday of each month
-#   - a template's source ISO changed since the latest release
-#   - a manual run, such as for a security fix. From a branch other than
-#     main, it makes a pre-release instead.
-# Image changes merged to main wait for the next of these.
+# v0.<UTC date>.<patch> (see scripts/release-version.sh). It runs when:
+#   - the Release check (release-check.yml) calls it: main's images differ
+#     from the latest release through explained changes, or a manual check
+#     approved them. Each image's build here has to give the .vhd the check
+#     built from the same commit (expect), or nothing is published.
+#   - someone runs it by hand. From a branch other than main, it makes a
+#     pre-release instead.
+# scripts/release-plan.sh decides; see it for the rules.
 
 on:
-  # Daily rather than only on Mondays. Cron can't express "first and third
-  # Monday" (given both a day of the month and a weekday, it fires when either
-  # matches), and a Monday run that GitHub drops, or that fails, is retried the
-  # next day. Off the hour, when GitHub delays scheduled runs the most.
-  schedule:
-    - cron: "37 9 * * *"
-  # Renovate's ISO bumps, released as soon as they merge. The plan compares the
-  # ISOs with the latest release's, so other template changes don't release.
-  push:
-    branches: [main]
-    paths: ["alma*.pkr.hcl"]
   workflow_dispatch:
     inputs:
       reason:
         description: Why release now (goes into the release notes)
         required: true
         type: string
+  workflow_call:
+    inputs:
+      reasons:
+        description: The Release check's reasons, one per line (go into the release notes)
+        required: true
+        type: string
+      base:
+        description: The latest release the Release check compared against
+        required: true
+        type: string
+      expect:
+        description: 'JSON: each image''s .vhd SHA-256, as the Release check built it'
+        required: true
+        type: string
 
 permissions: {}
 
 # One release run at a time, whatever started it, so two runs can't plan
-# against the same latest release. A run waiting here is replaced by a newer
-# one. A run on main re-checks every reason, so a replaced scheduled or ISO
-# release still happens, at the latest on the next daily run; a replaced
-# manual run is lost.
+# against the same latest release. When the Release check calls this
+# workflow, the group is still "release" (it names no context that changes
+# with the caller), so the check's releases and manual ones wait on each
+# other; and it differs from the check's own group, so they can't deadlock.
+# A run waiting here is replaced by a newer one: a replaced manual run is
+# lost, and a replaced call fails its Release check run, whose next run
+# (on the next push, or daily) decides again.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -76,6 +83,8 @@ jobs:
           RELEASE_EVENT: ${{ github.event_name }}
           RELEASE_REF: ${{ github.ref }}
           RELEASE_REASON: ${{ inputs.reason }}
+          CHECK_REASONS: ${{ inputs.reasons }}
+          CHECK_BASE: ${{ inputs.base }}
         run: |
           gh api --paginate "repos/${GH_REPO}/releases?per_page=100" \
             --jq '.[] | select((.draft or .prerelease) | not) | "\(.tag_name) \(.published_at)"' \
@@ -247,6 +256,27 @@ jobs:
           watcher=$!
           trap 'pkill -P "${watcher}" || true; kill "${watcher}" 2>/dev/null || true' EXIT
           PKR_VAR_cpus="$(nproc)" ./build.sh "${IMAGE}"
+
+      # A release called by the Release check publishes what the check
+      # judged: the same commit, built again, has to give the same .vhd.
+      # When it doesn't, the build isn't reproducible today, and nothing is
+      # published (the draft is deleted by the next release run).
+      - name: Match the Release check's build
+        if: inputs.expect
+        env:
+          EXPECT: ${{ inputs.expect }}
+        run: |
+          expected="$(jq -r --arg image "${IMAGE}" '.[$image] // empty' <<<"${EXPECT}")"
+          read -r built _ < <(cat output/"alma_${IMAGE#alma}"_*/SHA256SUMS)
+          if [[ ! "${expected}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::The Release check gave no .vhd SHA-256 for ${IMAGE}"
+            exit 1
+          fi
+          if [[ "${built}" != "${expected}" ]]; then
+            echo "::error::${IMAGE}'s .vhd is ${built}, but the Release check built ${expected} from the same commit: the build isn't reproducible today, so nothing is published"
+            exit 1
+          fi
+          echo "${IMAGE}: .vhd ${built}, as the Release check built it" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Boot the VHD about to be published, as a clone would first boot.
       - name: Boot test

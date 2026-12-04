@@ -25,15 +25,17 @@ name: Release check
 # (labels drift, release-held, build-broken): later runs comment on it when
 # the report changes, and a run that no longer finds it says so.
 #
-# SHADOW MODE: for now this only reports what it would do, in the run's
-# summary and the issues (titled [shadow]). Its runs stay green unless a
-# build fails (main's, or the daily rebuild of the tag) or the check itself breaks;
-# a rebuild that differs is evidence, not a failure. release.yml's schedule
-# still makes the releases.
-# Once its verdicts have been right for a week or two, it takes over: it
-# calls the release itself, release.yml's Monday and ISO rules and
-# rebuild.yml's weekly schedule go, and a release's build has to match this
-# check's build of the same commit.
+# When the outcome releases (an explained change, or a manual run's approve
+# reason), the release job calls the Release workflow (release.yml) in this
+# same run. Its build of each image has to give the .vhd this run's build
+# did, or nothing is published. It releases only when this run's commit is
+# still main's head: otherwise a newer run is due, and releases that
+# commit, this one's change included. The Release workflow releases only if
+# the latest release is still the one this run compared against.
+#
+# Runs stay green unless a build fails (main's, the daily rebuild of the tag,
+# or the release's) or the check itself breaks. Drift and a held release
+# are warnings, and the issues above.
 
 on:
   push:
@@ -48,20 +50,23 @@ on:
       approve:
         description: >-
           Release whatever differs from the latest release, with this reason,
-          despite drift or a hold (accept-drift). Shadow mode only reports it.
+          despite drift or a hold (accept-drift). Only on main.
         required: false
         type: string
 
 permissions: {}
 
-# One check at a time. A run waiting here is replaced by any newer one,
-# whatever started it. A replaced run on main is a commit without a ledger
-# entry (the daily run still checks main's head); a replaced manual run is
-# lost, approve reason and all; and a manual run on a branch can replace a
-# pending run on main, which then records nothing and raises no alerts. A
-# commit without a ledger entry is judged together with the next one.
+# One check of a ref at a time, so that two runs on main never decide (and
+# release) against the same latest release: the second waits for the first,
+# release included, and then compares with what it released. A run waiting
+# here is replaced by any newer one on the same ref, whatever started it. A
+# replaced run on main is a commit without a ledger entry, judged together
+# with the next one (whose run releases both); a replaced manual run is
+# lost, approve reason and all. Runs on a branch only report, so they don't
+# wait on main's. The Release workflow has a group of its own ("release"),
+# which serializes this check's releases with manual ones.
 concurrency:
-  group: release-check
+  group: release-check-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -236,6 +241,10 @@ jobs:
       contents: read # check out the repo and read the image-digests branch
       actions: read # this run's failed jobs and their logs
       issues: write # the drift, release-held and build-broken issues
+    outputs:
+      release: ${{ steps.act.outputs.release }}
+      reasons: ${{ steps.act.outputs.reasons }}
+      expect: ${{ steps.act.outputs.expect }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -300,7 +309,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p "${RUNNER_TEMP}/snapshots" "${RUNNER_TEMP}/rebuild"
-          args=(--shadow)
+          args=()
           if [[ "${EVENT}" != push ]]; then
             args+=(--release-rebuild "${RUNNER_TEMP}/rebuild")
           fi
@@ -328,28 +337,80 @@ jobs:
 
       # Off main (a manual run on a branch), the outcome is only reported. So
       # is a re-run of an old run: once main has moved, a newer run is due or
-      # done, and its view of the issues is the current one.
-      - name: Raise or clear alerts
-        if: github.ref == 'refs/heads/main'
+      # done, and its view of the issues, and what it releases, is the
+      # current one.
+      - name: Is this main's head
+        id: current
         env:
           GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
         run: |
-          main="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha)"
-          if [[ "${main}" != "${GITHUB_SHA}" ]]; then
-            echo "::notice::main is at ${main} now, not ${GITHUB_SHA}: leaving the alerts to its run"
-            exit 0
+          current=false
+          if [[ "${REF}" == refs/heads/main ]]; then
+            main="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha)"
+            if [[ "${main}" == "${GITHUB_SHA}" ]]; then
+              current=true
+            else
+              echo "::notice::main is at ${main} now, not ${GITHUB_SHA}: leaving the alerts and the release to its run"
+            fi
+          else
+            echo "::notice::Not on main: reporting only"
           fi
-          python3 scripts/release-check.py alert "${RUNNER_TEMP}/outcome.json"
+          echo "current=${current}" >>"$GITHUB_OUTPUT"
 
-      # Shadow mode: a warning rather than a red run.
+      - name: Raise or clear alerts
+        if: steps.current.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release-check.py alert "${RUNNER_TEMP}/outcome.json"
+
+      # What the release job needs: whether to release, the reasons for the
+      # notes, and each image's .vhd from this run's build, which the
+      # release's build has to match.
       - name: Outcome
+        id: act
+        env:
+          CURRENT: ${{ steps.current.outputs.current }}
         run: |
-          outcome="$(jq -r .outcome "${RUNNER_TEMP}/outcome.json")"
-          message="$(jq -r .message "${RUNNER_TEMP}/outcome.json")"
+          outcome_json="${RUNNER_TEMP}/outcome.json"
+          outcome="$(jq -r .outcome "${outcome_json}")"
+          message="$(jq -r .message "${outcome_json}")"
+          release="$(jq -r .release "${outcome_json}")"
+          if [[ "${release}" == true && "${CURRENT}" != true ]]; then
+            echo "::notice::${message} (not released: this run isn't on main's head)"
+            release=false
+          fi
           case "${outcome}" in
-            same|release|approved) echo "::notice::${message} (shadow mode: nothing released)" ;;
-            *) echo "::warning::${message} (shadow mode: nothing held or released)" ;;
+            same | release | approved) echo "::notice::${message}" ;;
+            *) echo "::warning::${message}" ;;
           esac
+          expect="$(jq -c '[.images[] | select(.build) | {key: .image, value: .build.vhd_sha256}] | from_entries' "${outcome_json}")"
+          # A random delimiter, so a reason can't end the value early.
+          delimiter="EOF_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          {
+            echo "release=${release}"
+            echo "expect=${expect}"
+            echo "reasons<<${delimiter}"
+            jq -r '.reasons[]' "${outcome_json}"
+            echo "${delimiter}"
+          } >>"$GITHUB_OUTPUT"
+
+  # The release, in this run: the next check of main waits for it (see
+  # concurrency), so it compares with this release, and never releases the
+  # same change again.
+  release:
+    name: Release
+    needs: [plan, decide]
+    if: ${{ !cancelled() && needs.decide.outputs.release == 'true' }}
+    permissions:
+      contents: write # tag, draft, upload and publish the release (release.yml)
+    # A local reusable workflow runs from this run's own commit, as
+    # documented for ./ paths; the $/ form zizmor suggests is for actions.
+    uses: ./.github/workflows/release.yml # zizmor: ignore[self-repository]
+    with:
+      reasons: ${{ needs.decide.outputs.reasons }}
+      base: ${{ needs.plan.outputs.tag }}
+      expect: ${{ needs.decide.outputs.expect }}
 
   # Every finished build of main, in the image-digests ledger
   # (scripts/release-ledger.py), whatever the outcome.
