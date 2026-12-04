@@ -225,10 +225,17 @@ What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
   latest release's; when an input of that image changed on main since, the
   preview can't tell what the PR alone did and only warns, so a green check
   doesn't mean a tooling change was verified.
-- The Rebuild release workflow rebuilds the latest release from its tag every
-  week, and fails if either image differs from what the release published.
-  That catches what a side-by-side build can't: anything that depends on the
-  date, or on the runner's tools as they're updated.
+- Every day, the Release check rebuilds the latest full release (never a
+  `pre/` tag) from its tag through the Rebuild release workflow. That catches
+  what a side-by-side build can't: anything that depends on the date, on the
+  runner's tools as they're updated, or on upstream still serving the locked
+  packages. A rebuild that differs from what the release published is drift:
+  it never releases, and it opens the `drift` issue, naming the image, the
+  parts of its content digest and the paths that differ, and the runner tools
+  that moved. The same drift the next day doesn't comment again; a different
+  one does, and a day whose rebuild matches again says so on the issue. Run
+  the Rebuild release workflow by hand to rebuild any release; it fails if
+  either image differs.
 - The Release check workflow builds main's images on every push to main and
   daily, and compares them with the latest release. Every build goes into the
   image-digests ledger, so when an image differs from the release, the check

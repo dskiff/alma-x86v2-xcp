@@ -127,9 +127,18 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual((r["verdict"], r["alert"]), (verdict, alert), r["message"])
 
     def test_same(self):
-        r = judge()
+        r = judge(release_rebuild=rebuilt("match"))
         self.assertVerdict(r, "same", None)
         self.assertEqual(set(r["checked"]), set(rc.ALERTS))
+
+    def test_push_run_doesnt_check_drift(self):
+        # No rebuild of the release: it can't say a drift issue cleared.
+        r = judge()
+        self.assertVerdict(r, "same", None)
+        self.assertEqual(set(r["checked"]), set(rc.ALERTS) - {"drift"})
+        # It still raises the drift it finds.
+        r = judge(build=build(C, B), same_commit=True, commits=[])
+        self.assertIn("drift", r["checked"])
 
     def test_same_vhd_new_digest_is_same(self):
         self.assertVerdict(judge(build=build(A, C)), "same", None)
@@ -160,6 +169,22 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(r["drift_kind"], "runner tools changed, layout only")
         self.assertTrue(any("mkfs_xfs" in d for d in r["details"]))
         self.assertNotIn("release-held", r["checked"])
+
+    def test_release_drift_names_what_differed(self):
+        differences = {"parts": ["manifest/root"], "paths": ["root: 1 path(s) differ: `/etc/x` (sha256, size)"]}
+        r = judge(release_rebuild=dict(rebuilt("differ", build(E, C)), differences=differences))
+        self.assertVerdict(r, "drift", "drift")
+        self.assertTrue(r["message"].startswith("alma9: "), r["message"])
+        self.assertIn("Content digest parts that differ: manifest/root", r["details"])
+        self.assertIn("Differing in root: 1 path(s) differ: `/etc/x` (sha256, size)", r["context"])
+        self.assertTrue(any(E in c and A in c for c in r["context"]))
+        # The paths and digests are context: a rebuild that differs in other
+        # files of the same filesystem tomorrow is the same drift.
+        self.assertFalse(any("/etc/x" in d or E in d for d in r["details"]))
+
+    def test_release_drift_in_layout_only(self):
+        r = judge(release_rebuild=rebuilt("differ", build(E, B)))
+        self.assertIn("Same content digest: only the disk's layout (the .vhd's bytes) differs", r["details"])
 
     def test_release_rebuild_that_didnt_finish_is_drift(self):
         failures = [{"image": "alma9", "kind": "rebuild", "step": "Build", "cause": "A locked RPM is gone"}]
@@ -430,6 +455,37 @@ class HelpersTest(unittest.TestCase):
             self.assertEqual(rc.read_release_rebuild(d, "alma9", build(A, B))["verdict"], "match")
             self.assertEqual(rc.read_release_rebuild(d, "alma9", build(E, B))["verdict"], "differ")
 
+    def test_read_release_rebuild_reports_differences(self):
+        def snapshot(path: Path, vhd: str, entries: list[dict], layout: str) -> None:
+            (path / "digest" / "manifest").mkdir(parents=True)
+            (path / "files.sha256").write_text(f"{vhd}  ./x.vhd\n")
+            (path / "digest" / "DIGEST").write_text(f"{vhd[:8]}\n")
+            manifest = "".join(json.dumps(e) + "\n" for e in entries)
+            (path / "digest" / "manifest" / "root").write_text(manifest)
+            (path / "digest" / "manifest" / "boot").write_text("")
+            sums = {"layout/lvm": layout, "manifest/boot": "0", "manifest/root": str(hash(manifest))}
+            (path / "digest" / "SHA256SUMS").write_text("".join(f"{h}  {n}\n" for n, h in sums.items()))
+
+        same = {"path": "/etc/a", "sha256": "1", "size": 1, "mtime": 1}
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            many = [{"path": f"/usr/f{i}", "sha256": "1", "size": 1, "mtime": 1} for i in range(rc.MAX_PATHS + 2)]
+            snapshot(d / "rebuild-alma9" / "release", A, [same, {"path": "/etc/old", "mtime": 1}, *many], "l1")
+            snapshot(
+                d / "rebuild-alma9" / "rebuild",
+                E,
+                [dict(same, mtime=2), {"path": "/etc/new", "mtime": 1}, *[dict(m, sha256="2") for m in many]],
+                "l1",
+            )
+            r = rc.read_release_rebuild(d, "alma9", build(A, B))
+        self.assertEqual(r["verdict"], "differ")
+        self.assertEqual(r["differences"]["parts"], ["manifest/root"])
+        [line] = r["differences"]["paths"]
+        self.assertTrue(line.startswith(f"root: {rc.MAX_PATHS + 4} path(s) differ: `/etc/old` only in the release"))
+        self.assertIn("`/etc/new` only in the rebuild", line)
+        self.assertIn("`/usr/f0` (sha256)", line)
+        self.assertIn("; and 4 more; 1 in mtime only", line)
+
 
 def result(head: str = SHA1, message: str = "alma9 drifted", details: list | None = None, **kw) -> dict:
     image = {
@@ -514,7 +570,7 @@ class AlertTest(unittest.TestCase):
         gh.run(cleared)
         gh.run(cleared)
         self.assertEqual(len(issue["comments"]), 1)
-        self.assertIn("found no drift", issue["comments"][0])
+        self.assertIn(f"rebuilt {TAG} to its published bytes and found no other drift", issue["comments"][0])
         gh.run(result())
         self.assertEqual(len(issue["comments"]), 2)
 

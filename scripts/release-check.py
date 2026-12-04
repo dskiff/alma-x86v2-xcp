@@ -75,7 +75,8 @@ whatever differs (accept-drift), unless a build broke.
 Each image also says which alerts it checked: a broken build checks nothing,
 and a drift found before the label rule doesn't check for a hold. An open
 issue is told it cleared only when every image checked its label and none
-raised it.
+raised it. Only the daily run checks drift: a push run doesn't rebuild the
+release, so it can't say a drift issue cleared.
 
 decide exits 0 once it has a verdict; the workflow decides what is red. In
 shadow mode the outcome says what the check would do, and nothing is
@@ -165,6 +166,9 @@ SIGNATURES = [
     ),
 ]
 SCRIPT_ECHO = "\x1b[36;1m"  # GitHub prints each run: script in this colour before running it
+# How many differing paths a drift report lists per filesystem; the rebuild's
+# artifact has compare.py's full report.
+MAX_PATHS = 15
 SERIAL = re.compile(r"^\S+ serial\| ")  # scripts/repro/watch-install.sh's copy of the guest console
 
 
@@ -250,7 +254,71 @@ def read_release_rebuild(directory: Path, image: str, base: dict) -> dict:
     rebuild = read_snapshot(directory / f"rebuild-{image}" / "rebuild")
     if rebuild is None:
         return {"verdict": "failed", "rebuild": None}
-    return {"verdict": "match" if rebuild["vhd_sha256"] == base["vhd_sha256"] else "differ", "rebuild": rebuild}
+    if rebuild["vhd_sha256"] == base["vhd_sha256"]:
+        return {"verdict": "match", "rebuild": rebuild}
+    return {
+        "verdict": "differ",
+        "rebuild": rebuild,
+        "differences": content_differences(
+            directory / f"rebuild-{image}" / "release", directory / f"rebuild-{image}" / "rebuild"
+        ),
+    }
+
+
+def digest_sums(snapshot: Path) -> dict[str, str]:
+    """A snapshot's content digest parts (digest/SHA256SUMS) as {name: sha256}."""
+    path = snapshot / "digest" / "SHA256SUMS"
+    if not path.is_file():
+        return {}
+    return {name: h for h, name in (line.split(maxsplit=1) for line in path.read_text().splitlines() if line.strip())}
+
+
+def manifest(path: Path) -> dict[str, dict]:
+    if not path.is_file():
+        return {}
+    return {e["path"]: e for e in (json.loads(line) for line in path.read_text().splitlines() if line.strip())}
+
+
+def content_differences(a: Path, b: Path) -> dict:
+    """Where two snapshots' contents differ, as scripts/repro/compare.py reports it, in brief.
+
+    parts: the content digest's parts (layout files and filesystem
+    manifests) that differ, which say where the drift is and stay the same
+    from one day's rebuild to the next. paths: per filesystem, the paths
+    only on one side or whose content or metadata differ, mtime aside, and
+    how many differ in mtime only. Empty when either side has no digest.
+    """
+    sa, sb = digest_sums(a), digest_sums(b)
+    if not sa or not sb:
+        return {"parts": [], "paths": []}
+    parts = sorted(n for n in set(sa) | set(sb) if sa.get(n) != sb.get(n))
+    paths = []
+    for part in parts:
+        if not part.startswith("manifest/"):
+            continue
+        ma, mb = manifest(a / "digest" / part), manifest(b / "digest" / part)
+        fs = part.removeprefix("manifest/")
+        changed = [f"`{p}` only in the release" for p in sorted(set(ma) - set(mb))]
+        changed += [f"`{p}` only in the rebuild" for p in sorted(set(mb) - set(ma))]
+        mtime_only = 0
+        for p in sorted(set(ma) & set(mb)):
+            fields = sorted(k for k in set(ma[p]) | set(mb[p]) if ma[p].get(k) != mb[p].get(k))
+            if fields == ["mtime"]:
+                mtime_only += 1
+            elif fields:
+                changed.append(f"`{p}` ({', '.join(k for k in fields if k != 'mtime')})")
+        line = f"{fs}: {len(changed)} path(s) differ"
+        if changed:
+            shown = changed[:MAX_PATHS]
+            line += (
+                ": "
+                + "; ".join(shown)
+                + (f"; and {len(changed) - len(shown)} more" if len(changed) > len(shown) else "")
+            )
+        if mtime_only:
+            line += f"; {mtime_only} in mtime only"
+        paths.append(line)
+    return {"parts": parts, "paths": paths}
 
 
 def runner_diff(a: dict | None, b: dict | None) -> dict | None:
@@ -461,6 +529,11 @@ def judge(
     def verdict(v: str, alert: str | None, checked: frozenset | set, message: str) -> dict:
         out["verdict"] = v
         out["alert"] = alert
+        # Without today's rebuild of the release (a push run), drift isn't
+        # ruled out: an open drift issue may be the rebuild's, and only a
+        # daily run can say it cleared.
+        if release_rebuild is None and alert != "drift":
+            checked = set(checked) - {"drift"}
         out["checked"] = sorted(checked)
         out["message"] = message
         return out
@@ -501,6 +574,19 @@ def judge(
         else:
             diff = runner_diff(base["runner"], rebuild["runner"])
             out["drift_kind"] = drift_kind(rebuild["content_digest"] != base["content_digest"], diff)
+            # What differs: the digest's parts are the fingerprint's (they say
+            # where, and stay put from day to day); the paths and digests are
+            # context, which can move between two rebuilds of one drift.
+            found = release_rebuild.get("differences") or {"parts": [], "paths": []}
+            if found["parts"]:
+                out["details"].append(f"Content digest parts that differ: {', '.join(found['parts'])}")
+            elif rebuild["content_digest"] == base["content_digest"]:
+                out["details"].append("Same content digest: only the disk's layout (the .vhd's bytes) differs")
+            out["context"] += [f"Differing in {p}" for p in found["paths"]]
+            out["context"].append(
+                f".vhd SHA-256: published {base['vhd_sha256']}, rebuilt {rebuild['vhd_sha256']}; content digest: "
+                f"published {base['content_digest']}, rebuilt {rebuild['content_digest']}"
+            )
             runner_lines(diff, "the release's build", "today's rebuild")
             message = f"today's rebuild of {tag} doesn't give its published bytes: the runner or upstream moved"
         return verdict("drift", "drift", {"build-broken", "drift"}, f"{image}: {message} ({out['drift_kind']})")
@@ -752,7 +838,10 @@ def alert(result: dict, repo: str) -> None:
                 print(f"{label}: commented on #{issue['number']}")
         elif label in result["clear"] and issue is not None and last not in ("cleared", "approved"):
             if label == "drift":
-                text = f"Cleared: run {run} found no drift. Close this issue to let releases resume.\n"
+                text = (
+                    f"Cleared: run {run} rebuilt {result['base']['tag']} to its published bytes and found no "
+                    "other drift. Close this issue to let releases resume.\n"
+                )
             else:
                 text = f"Cleared: run {run} found none of this. This issue can be closed.\n"
             comment(repo, issue, text, "cleared")
