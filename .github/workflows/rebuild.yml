@@ -69,13 +69,19 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      contents: read # list this private repo's releases
+      contents: read # check out this private repo, and list its releases
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       # What the assets and the build evidence are named by: the tag, less
       # the pre/ a pre-release's tag starts with.
       version: ${{ steps.release.outputs.version }}
     steps:
+      # This workflow's commit, for scripts/release-version.sh (the tag scheme).
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Find the release
         id: release
         env:
@@ -87,15 +93,12 @@ jobs:
           fi
           # Full releases are tagged v0.YYYYMMDD.N, pre-releases
           # pre/v0.YYYYMMDD.N-pre.M.
-          if [[ ! "${TAG}" =~ ^v0\.([1-9][0-9]{7})\.(0|[1-9][0-9]*)$ \
-            && ! "${TAG}" =~ ^pre/v0\.([1-9][0-9]{7})\.(0|[1-9][0-9]*)-pre\.(0|[1-9][0-9]*)$ ]]; then
+          if ! parsed="$(scripts/release-version.sh check "${TAG}")"; then
             echo "::error::'${TAG}' isn't a release tag (v0.YYYYMMDD.N, or pre/v0.YYYYMMDD.N-pre.M)"
             exit 1
           fi
-          # BASH_REMATCH is the pattern that matched. See the top of this file
-          # for why older releases can't be rebuilt.
-          date="${BASH_REMATCH[1]}"
-          n="${BASH_REMATCH[2]}"
+          # See the top of this file for why older releases can't be rebuilt.
+          read -r _ date n _ <<<"${parsed}"
           if (( date < 20261204 || (date == 20261204 && n < 1) )); then
             echo "::error::Rebuild supports v0.20261204.1 and later; ${TAG} is older (see the top of rebuild.yml)"
             exit 1
@@ -166,9 +169,10 @@ jobs:
           FINALIZE_REQUIRE_NORMALIZE: "1"
         run: tools/scripts/repro/ci-build.sh "${IMAGE}" --src src
 
-      # The whole report goes to the log; the step summary gets as much as fits
-      # in its 1 MiB. Fails when the VHD or its content digest differs from
-      # the release's, unless report-only (the Release check's drift check).
+      # The whole report goes to the log; compare.py puts as much as fits in
+      # the step summary's 1 MiB there, after the runner diff. Fails when the
+      # VHD or its content digest differs from the release's, unless
+      # report-only (the Release check's drift check).
       - name: Compare with the release
         env:
           REPORT_ONLY: ${{ inputs.report-only }}
@@ -189,10 +193,6 @@ jobs:
           runner_diff="$(diff "${snapshots}/release/runner.txt" "${snapshots}/rebuild/runner.txt" || true)"
           runner_diff="${runner_diff:-The runner's details are the same as the release's.}"
           printf 'Runner, release (<) and rebuild (>):\n%s\n' "${runner_diff}"
-          status=0
-          python3 tools/scripts/repro/compare.py --check "${snapshots}/release" "${snapshots}/rebuild" \
-            >"${RUNNER_TEMP}/report.md" || status=$?
-          cat "${RUNNER_TEMP}/report.md"
           {
             echo "## ${IMAGE}"
             echo
@@ -204,15 +204,21 @@ jobs:
             echo "${runner_diff}"
             echo '```'
             echo
-            head -c 900000 "${RUNNER_TEMP}/report.md"
           } >> "$GITHUB_STEP_SUMMARY"
-          if (( status != 0 )) && [[ "${REPORT_ONLY}" == true ]]; then
+          # 1 is "differs" (compare.py's last log line says what); anything
+          # else is a comparison that wasn't made, which fails even when
+          # report-only: it's no verdict for the caller to judge.
+          status=0
+          python3 tools/scripts/repro/compare.py --check --summary "$GITHUB_STEP_SUMMARY" \
+            "${snapshots}/release" "${snapshots}/rebuild" || status=$?
+          if (( status == 1 )) && [[ "${REPORT_ONLY}" == true ]]; then
             echo "::notice::Today's rebuild of ${IMAGE} differs from ${TAG}; the caller judges it"
             exit 0
           fi
-          if (( status != 0 )); then
-            verdict="$(grep -E -m2 'VHDs are|content digests differ' "${RUNNER_TEMP}/report.md" | tr '\n' ' ')"
-            echo "::error::Today's rebuild of ${IMAGE} differs from ${TAG} (${verdict}); the report lists what differs"
+          if (( status == 1 )); then
+            echo "::error::Today's rebuild of ${IMAGE} differs from ${TAG}; the report lists what differs"
+          elif (( status != 0 )); then
+            echo "::error::Couldn't compare today's rebuild of ${IMAGE} with ${TAG}; the log says why"
           fi
           exit "${status}"
 

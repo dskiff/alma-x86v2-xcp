@@ -13,6 +13,7 @@ repro/ scripts put scripts/ on sys.path first. Python 3.9 or later.
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -22,7 +23,8 @@ from typing import NoReturn
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 # fail()'s exit status. release-check.py sets 2, which its tests and docs call
-# "the check's error"; everything else exits 1.
+# "the check's error", and repro/compare.py 2, to keep "couldn't compare" apart
+# from its "differs" (1); everything else exits 1.
 FAIL_STATUS = 1
 
 
@@ -106,3 +108,116 @@ def read_snapshot(snapshot: Path) -> dict[str, str] | None:
     if len(vhd) != 1:
         fail(f"{sums} doesn't list exactly one .vhd")
     return {"vhd_sha256": vhd[0], "content_digest": digest.read_text().strip()}
+
+
+# GitHub, through gh api: the one GitHub client the scripts use. gh finds the
+# token (GH_TOKEN in the workflows: the job's, or the release App's where a
+# step writes what only the App may) and adds the API version and auth
+# headers. gh comes with the runner image, unpinned, so this reads only the
+# parts of its output that are HTTP: with --include, stdout is the response's
+# status line, headers, a blank line and the body, for errors too. gh's
+# human-readable stderr is used only as the message when there's no response.
+# Checked against gh 2.89.0.
+
+# The contents API's media type for a file's bytes, not its JSON description.
+RAW = "application/vnd.github.raw+json"
+# Seconds to wait for gh, per call. A stalled connection otherwise holds the
+# job, with whatever token it has, until the job's timeout.
+GH_TIMEOUT = 60
+STATUS_LINE = re.compile(rb"^HTTP/[0-9.]+ ([0-9]{3})(?: |\r?$)")
+
+
+def split_response(out: bytes) -> tuple[int | None, bytes]:
+    """gh api --include's stdout as (status, body); (None, b"") when it has no response."""
+    lines = out.split(b"\n")
+    m = STATUS_LINE.match(lines[0])
+    if not m:
+        return None, b""
+    for n, line in enumerate(lines[1:], 1):
+        if line in (b"", b"\r"):
+            return int(m.group(1)), b"\n".join(lines[n + 1 :])
+    return int(m.group(1)), b""
+
+
+def gh_call(
+    method: str,
+    path: str,
+    body: object = None,
+    *,
+    text: bool = False,
+    accept: str | None = None,
+    errors: str = "strict",
+    timeout: float = GH_TIMEOUT,
+) -> tuple[int, object]:
+    """GitHub's answer to one API call: (HTTP status, body).
+
+    The status is the response's own, success or not, so callers can tell a
+    201 from a 200 and a 404 from a 422. A successful call's body is decoded
+    JSON (None when empty), or with text, its text exactly as sent (no
+    newline translation), decoded as UTF-8 with the given errors handling
+    (a job's log, or a file asked for with accept=RAW). An error's body is
+    its JSON when it is JSON, else its text.
+
+    Raises RuntimeError when there is no HTTP response to report (no token,
+    no network, gh missing or past the timeout), or when a successful body
+    can't be decoded as asked.
+    """
+    cmd = ["gh", "api", "--include", "--method", method, path]
+    if accept:
+        cmd += ["-H", f"Accept: {accept}"]
+    if body is not None:
+        cmd += ["--input", "-"]
+    # Without a body, gh gets no stdin rather than the caller's.
+    stdin = {"stdin": subprocess.DEVNULL} if body is None else {"input": json.dumps(body).encode()}
+    where = f"gh api {method} {path}"
+    try:
+        p = subprocess.run(cmd, **stdin, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{where}: no answer in {timeout} s") from None
+    except OSError as e:
+        raise RuntimeError(f"{where}: {e}") from None
+    status, raw = split_response(p.stdout)
+    if status is None:
+        stderr = p.stderr.decode("utf-8", "replace").strip()
+        raise RuntimeError(f"{where}: {stderr or f'exit status {p.returncode}, and no response'}")
+    if status < 300:
+        try:
+            if text:
+                return status, raw.decode("utf-8", errors)
+            return status, json.loads(raw) if raw.strip() else None
+        except ValueError as e:  # UnicodeDecodeError and JSONDecodeError both are
+            raise RuntimeError(
+                f"{where}: HTTP {status}, but the body isn't {'UTF-8' if text else 'JSON'}: {e}"
+            ) from None
+    try:
+        return status, json.loads(raw) if raw.strip() else None
+    except ValueError:
+        return status, raw.decode("utf-8", "replace").strip()
+
+
+def gh(method: str, path: str, body: object = None) -> object:
+    """The decoded body of a call that must succeed; RuntimeError otherwise."""
+    status, data = gh_call(method, path, body)
+    if status >= 300:
+        raise RuntimeError(f"gh api {method} {path}: HTTP {status}: {data}")
+    return data
+
+
+def gh_exists(path: str) -> bool:
+    """Whether a GET finds the resource: False on a 404, RuntimeError on any other failure."""
+    status, data = gh_call("GET", path)
+    if status == 404:
+        return False
+    if status >= 300:
+        raise RuntimeError(f"gh api GET {path}: HTTP {status}: {data}")
+    return True
+
+
+def gh_text(path: str, timeout: float = 300) -> str:
+    """A GET's text, or "" when it fails for any reason: a best-effort read,
+    such as a job's log. Bytes that aren't UTF-8 are replaced, not fatal."""
+    try:
+        status, data = gh_call("GET", path, text=True, errors="replace", timeout=timeout)
+    except RuntimeError:
+        return ""
+    return data if status < 300 else ""

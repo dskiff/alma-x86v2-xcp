@@ -47,8 +47,7 @@ today=$(date -u +%Y%m%d)
 out=${GITHUB_OUTPUT:-/dev/stdout}
 
 # The latest published release in this scheme.
-base_line=$(grep -E '^v0\.[1-9][0-9]{7}\.(0|[1-9][0-9]*)( |$)' | sort -t. -k2,2n -k3,3n | tail -n 1 || true)
-base=${base_line%% *}
+base=$(scripts/release-version.sh latest)
 
 reasons=""
 stale=""

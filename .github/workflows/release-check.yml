@@ -100,7 +100,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="$(gh api "repos/${GH_REPO}/releases/latest" --jq .tag_name)"
-          if [[ ! "${tag}" =~ ^v0\.[1-9][0-9]{7}\.(0|[1-9][0-9]*)$ ]]; then
+          if [[ "$(scripts/release-version.sh check "${tag}" || true)" != "full "* ]]; then
             echo "::error::The latest release, '${tag}', isn't a v0.YYYYMMDD.N release"
             exit 1
           fi
@@ -270,8 +270,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ledger="${RUNNER_TEMP}/ledger.jsonl"
-          if ! gh api -H "Accept: application/vnd.github.raw+json" \
-              "repos/${GH_REPO}/contents/ledger.jsonl?ref=image-digests" >"${ledger}"; then
+          if ! python3 scripts/release-ledger.py fetch "${ledger}"; then
             echo "::warning::Couldn't read the image-digests ledger; every change since the release is judged as one"
             : >"${ledger}"
           fi

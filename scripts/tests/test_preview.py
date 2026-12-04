@@ -30,6 +30,7 @@ class PreviewTest(unittest.TestCase):
         self.main = self.repo.git("rev-parse", "HEAD")
         self.snapshots = tmp / "snapshots"
         self.ledger = tmp / "ledger.jsonl"
+        self.ledger.write_text("")  # release-ledger.py fetch's empty ledger
         self.summary = tmp / "summary.md"
         self.build("alma9", A, B)
         self.build("alma10", C, D)
