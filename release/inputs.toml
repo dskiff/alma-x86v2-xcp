@@ -143,6 +143,7 @@ default-class = "tooling"
 [[paths]]
 globs = [
   "README.md",
+  "AGENTS.md",
   "LICENSE",
   ".gitignore",
   ".envrc",
