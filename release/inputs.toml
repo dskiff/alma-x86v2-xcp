@@ -24,6 +24,7 @@ images = ["alma9", "alma10"]
 reproducibility_check = [
   ".github/workflows/reproducibility.yml",
   "scripts/boot-test.sh",
+  "scripts/stale-fill.py",
   "scripts/repro/**",
 ]
 
@@ -160,6 +161,7 @@ globs = [
   # Mints the release App's token for the release and ledger jobs.
   "scripts/app-token.sh",
   "scripts/boot-test.sh",
+  "scripts/stale-fill.py",
   "scripts/repro/**",
   # release-inputs.py, and the release.json and ledger scripts.
   "scripts/release-*.py",
