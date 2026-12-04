@@ -7,8 +7,15 @@ name: RPM lock
 # changes. Renovate can't resolve RPM dependencies itself, so this workflow
 # does, on that PR: an unlocked build installs from the floating repositories
 # (rpms/<image>.repos), and the packages it installed become the new
-# lockfile. A locked build from that lockfile must then install exactly the
-# same packages before the lockfile is pushed.
+# lockfile.
+#
+# It doesn't build from the new lockfile itself. The lock commit starts
+# Reproducibility, which builds each image twice from it, and every locked
+# build fails unless it installed exactly its lockfile's packages
+# (scripts/rpm-lock.py check, run by scripts/finalize.sh). So this workflow
+# fails only when the image doesn't build from the floating repositories, or
+# a package it installed can't be found in them; a lockfile that doesn't
+# build fails Reproducibility, on the lock commit.
 #
 # This workflow has no secrets and doesn't push: the lock jobs upload the
 # lockfiles, and RPM lock push (rpm-lock-push.yml), which runs from main when
@@ -133,7 +140,7 @@ jobs:
     needs: guard
     if: needs.guard.outputs.lock == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: 60
     # A newer push to the branch supersedes this run's builds. Per job, not
     # per workflow, so the run that the lock commit itself starts (whose lock
     # jobs are skipped) cancels nothing.
@@ -177,34 +184,9 @@ jobs:
       - name: Write the lockfile
         run: |
           dirs=(output/alma_"${IMAGE#alma}"_*/)
-          lists=()
-          for list in packages.txt build-only-packages.txt; do
-            cp "${dirs[0]}build-evidence/${list}" "${RUNNER_TEMP}/unlocked-${list}"
-            lists+=("${RUNNER_TEMP}/unlocked-${list}")
-          done
-          python3 scripts/rpm-lock.py lock "${IMAGE}" "${lists[@]}"
-          rm -rf output/alma_"${IMAGE#alma}"_*/
+          python3 scripts/rpm-lock.py lock "${IMAGE}" \
+            "${dirs[0]}build-evidence/packages.txt" "${dirs[0]}build-evidence/build-only-packages.txt"
           git diff --stat
-
-      - name: Locked build
-        env:
-          PKR_VAR_accelerator: kvm
-          PKR_VAR_memory: "4096"
-        run: |
-          scripts/repro/watch-install.sh "${IMAGE}" &
-          watcher=$!
-          trap 'pkill -P "${watcher}" || true; kill "${watcher}" 2>/dev/null || true' EXIT
-          PKR_VAR_cpus="$(nproc)" ./build.sh "${IMAGE}"
-
-      - name: Check the locked build installed the same packages
-        run: |
-          dirs=(output/alma_"${IMAGE#alma}"_*/)
-          for list in packages.txt build-only-packages.txt; do
-            if ! diff -u "${RUNNER_TEMP}/unlocked-${list}" "${dirs[0]}build-evidence/${list}"; then
-              echo "::error::The locked ${IMAGE} build's ${list} differs from the unlocked one's"
-              exit 1
-            fi
-          done
 
       - name: Upload the lockfile
         uses: actions/upload-artifact@v7.0.2
