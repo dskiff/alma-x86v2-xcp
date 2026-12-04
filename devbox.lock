@@ -2,44 +2,70 @@
   "lockfile_version": "1",
   "packages": {
     "github:NixOS/nixpkgs/nixpkgs-unstable": {
-      "last_modified": "2026-11-29T13:33:18Z",
-      "resolved": "github:NixOS/nixpkgs/d9479961b0aad699cf4ab2f6b5b4d8751dabeaea?lastModified=1795959198&narHash=sha256-HunDlGCH5bjca3BHwRWYAEysLtHazGhqteeKXWH04Pk%3D"
+      "last_modified": "2026-12-01T01:59:09Z",
+      "resolved": "github:NixOS/nixpkgs/478c8314389ef60a6286b825d8ab363ab62f73bd?lastModified=1796090349&narHash=sha256-5srci57zsJ5GoJXaLjCpxTUI%2FD8FJTt%2BuDCcC4gMcC0%3D"
     },
     "lvm2@2.03.31": {
-      "last_modified": "2025-04-15T08:28:29Z",
-      "resolved": "github:NixOS/nixpkgs/676baac6978043673bdcec4b62f027784ac97f8d#lvm2",
+      "last_modified": "2025-06-18T03:01:18Z",
+      "resolved": "github:NixOS/nixpkgs/5395fb3ab3f97b9b7abca147249fa2e8ed27b192#lvm2",
       "source": "devbox-search",
       "version": "2.03.31",
       "systems": {
         "aarch64-linux": {
           "outputs": [
             {
+              "name": "out",
+              "path": "/nix/store/qkfzmbij16x7gybr84rmysdgdd3kkymq-lvm2-2.03.31",
+              "default": true
+            },
+            {
               "name": "bin",
-              "path": "/nix/store/m4vj26wk89wjshqxcbc7bkbj7fmakskv-lvm2-2.03.31-bin",
+              "path": "/nix/store/mkli6b62xf1ks54m6lwv8mhxwy58pz9n-lvm2-2.03.31-bin",
               "default": true
             },
             {
               "name": "man",
-              "path": "/nix/store/s6ryw39pprsp1n5jjak463440gw24jzc-lvm2-2.03.31-man",
+              "path": "/nix/store/6mkj692z0wlvmp5g922ixakgrf7sz32q-lvm2-2.03.31-man",
               "default": true
+            },
+            {
+              "name": "dev",
+              "path": "/nix/store/jm5xshcfr6bc740v06rxd65f72wly3r1-lvm2-2.03.31-dev"
+            },
+            {
+              "name": "lib",
+              "path": "/nix/store/x504lb5zbgqmiidy0wvhm2vasx8dv294-lvm2-2.03.31-lib"
             }
           ],
-          "store_path": "/nix/store/m4vj26wk89wjshqxcbc7bkbj7fmakskv-lvm2-2.03.31-bin"
+          "store_path": "/nix/store/qkfzmbij16x7gybr84rmysdgdd3kkymq-lvm2-2.03.31"
         },
         "x86_64-linux": {
           "outputs": [
             {
+              "name": "out",
+              "path": "/nix/store/sm4b1vl7578rl2yiss62acs7ls7qinad-lvm2-2.03.31",
+              "default": true
+            },
+            {
               "name": "bin",
-              "path": "/nix/store/2r8iabzx9zxxvp62dxy6sqlfnm0b053p-lvm2-2.03.31-bin",
+              "path": "/nix/store/dh54wizfsivqa4ygx76jn49lpxkqbaf6-lvm2-2.03.31-bin",
               "default": true
             },
             {
               "name": "man",
-              "path": "/nix/store/3pflm3lx4chnzqafw0pd9pdjv1fq72ba-lvm2-2.03.31-man",
+              "path": "/nix/store/li71ly6mmsc7m9rm1hl98m4ka508s52i-lvm2-2.03.31-man",
               "default": true
+            },
+            {
+              "name": "lib",
+              "path": "/nix/store/2pvhq9kgqh5669qj6805vpasngivad8h-lvm2-2.03.31-lib"
+            },
+            {
+              "name": "dev",
+              "path": "/nix/store/5wshqwqcdl3pxa9xlsnvj03qkpymmv7i-lvm2-2.03.31-dev"
             }
           ],
-          "store_path": "/nix/store/2r8iabzx9zxxvp62dxy6sqlfnm0b053p-lvm2-2.03.31-bin"
+          "store_path": "/nix/store/sm4b1vl7578rl2yiss62acs7ls7qinad-lvm2-2.03.31"
         }
       }
     },
