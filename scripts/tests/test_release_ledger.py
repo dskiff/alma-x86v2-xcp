@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "release-ledger.py"
 
+sys.path.insert(0, str(ROOT / "scripts"))  # the scripts import release_common
 spec = importlib.util.spec_from_file_location("release_ledger", SCRIPT)
 rl = importlib.util.module_from_spec(spec)
 sys.modules["release_ledger"] = rl

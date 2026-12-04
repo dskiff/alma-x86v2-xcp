@@ -16,6 +16,11 @@ import json
 import os
 import sys
 from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from release_common import read_sums  # noqa: E402
 
 # Build output that differs between any two builds, and isn't image content.
 EXPECTED = {
@@ -155,8 +160,7 @@ def digests(a_dir: str, b_dir: str) -> bool:
     print("\n**The content digests differ.** Differing parts:\n")
 
     def sums(d: str) -> dict:
-        lines = read(os.path.join(d, "digest", "SHA256SUMS")).splitlines()
-        return {name: h for h, name in (line.split(maxsplit=1) for line in lines if line.strip())}
+        return read_sums(os.path.join(d, "digest", "SHA256SUMS"), missing_ok=True)
 
     sa, sb = sums(a_dir), sums(b_dir)
     for name in sorted(set(sa) | set(sb)):
@@ -167,8 +171,7 @@ def digests(a_dir: str, b_dir: str) -> bool:
 
 def file_sums(snapshot: str) -> dict:
     """files.sha256 as {name: digest}."""
-    lines = read(os.path.join(snapshot, "files.sha256")).splitlines()
-    return {name: h for h, name in (line.split(maxsplit=1) for line in lines if line.strip())}
+    return read_sums(os.path.join(snapshot, "files.sha256"), missing_ok=True)
 
 
 def main() -> None:

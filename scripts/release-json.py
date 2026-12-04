@@ -52,30 +52,11 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import tarfile
+from pathlib import Path
 
-SHA256 = re.compile(r"^[0-9a-f]{64}$")
-
-
-def fail(msg: str) -> None:
-    print(f"release-json: {msg}", file=sys.stderr)
-    sys.exit(1)
-
-
-def read_sums(path: str) -> dict[str, str]:
-    """A SHA256SUMS file as {file name: digest}."""
-    sums = {}
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            if not line.strip():
-                continue
-            digest, _, name = line.rstrip("\n").partition("  ")
-            if not SHA256.match(digest) or not name:
-                fail(f"{path}: bad line {line!r}")
-            sums[name] = digest
-    return sums
+from release_common import SHA256, fail, git, parse_runner, read_sums
 
 
 def read_digest(path: str) -> str:
@@ -84,16 +65,6 @@ def read_digest(path: str) -> str:
     if not SHA256.match(digest):
         fail(f"{path} doesn't hold a SHA-256 digest")
     return digest
-
-
-def parse_runner(text: str) -> dict[str, str]:
-    """runner-info.sh's "key: value" lines as a dict, in order."""
-    info = {}
-    for line in text.splitlines():
-        key, sep, value = line.partition(": ")
-        if sep:
-            info[key] = value
-    return info
 
 
 def from_evidence(path: str) -> tuple[dict[str, str], int | None]:
@@ -133,12 +104,7 @@ def assets_by_image(directory: str, tag: str) -> dict[str, dict[str, str]]:
 
 
 def commits(base: str, commit: str) -> list[dict[str, str]]:
-    out = subprocess.run(
-        ["git", "log", "--reverse", "--format=%H%x00%s", f"{base}..{commit}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+    out = git(Path.cwd(), "log", "--reverse", "--format=%H%x00%s", f"{base}..{commit}")
     result = []
     for line in out.splitlines():
         sha, _, subject = line.partition("\0")

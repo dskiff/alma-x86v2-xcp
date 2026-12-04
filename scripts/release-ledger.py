@@ -54,6 +54,8 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
+from release_common import fail
+
 BRANCH = "image-digests"
 FILE = "ledger.jsonl"
 README = """\
@@ -76,11 +78,6 @@ RUN_URL = re.compile(r"^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/a
 ALMALINUX = re.compile(r"^[0-9]+\.[0-9]+$")
 RUNNER_KEY = re.compile(r"^[a-z0-9_]{1,64}$")
 RUNNER_VALUE = re.compile(r"^[\x20-\x7e]{0,500}$")
-
-
-def fail(msg: str) -> None:
-    print(f"release-ledger: {msg}", file=sys.stderr)
-    sys.exit(1)
 
 
 def now() -> str:

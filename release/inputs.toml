@@ -26,6 +26,8 @@ reproducibility_check = [
   "scripts/boot-test.sh",
   "scripts/stale-fill.py",
   "scripts/repro/**",
+  # Helpers that compare.py and preview.py import.
+  "scripts/release_common.py",
 ]
 
 [classes.packages]
@@ -163,8 +165,9 @@ globs = [
   "scripts/boot-test.sh",
   "scripts/stale-fill.py",
   "scripts/repro/**",
-  # release-inputs.py, and the release.json and ledger scripts.
+  # release-inputs.py, the release.json and ledger scripts, and their helpers.
   "scripts/release-*.py",
+  "scripts/release_common.py",
   "scripts/tests/**",
   "release/**",
 ]

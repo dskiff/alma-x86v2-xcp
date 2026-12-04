@@ -57,6 +57,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from release_common import git, rev
+
 try:
     import tomllib
 except ModuleNotFoundError:  # Python < 3.11
@@ -162,12 +164,6 @@ class Table:
             if scope is not None:
                 found.append((e, scope))
         return found
-
-
-def git(repo: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, encoding="utf-8"
-    ).stdout
 
 
 def changed_lines(repo: Path, base: str, head: str, path: str) -> list[str]:
@@ -339,8 +335,8 @@ def main() -> int:
     if args.command == "list":
         return list_files(table, repo)
 
-    head = git(repo, "rev-parse", "--verify", f"{args.head}^{{commit}}").strip()
-    base = git(repo, "rev-parse", "--verify", f"{args.base}^{{commit}}").strip()
+    head = rev(repo, args.head)
+    base = rev(repo, args.base)
     if args.merge_base:
         base = git(repo, "merge-base", base, head).strip()
     result = classify(table, repo, base, head)
