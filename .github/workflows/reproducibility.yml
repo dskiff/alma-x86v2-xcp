@@ -14,6 +14,14 @@ name: Reproducibility
 # Either way the Reproducible job reports the outcome, and it is the check to
 # mark required (the per-image jobs' names vary with the matrix).
 #
+# A stale lockfile fails the check at once, without building: one whose seal
+# (its last line, see scripts/rpm-lock.py sealed) no longer matches, as when
+# Renovate bumps a repository's revision. RPM lock then rewrites it and
+# pushes a lock commit, and this workflow runs in full on that. Building the
+# stale head would only repeat that work, from packages nobody will merge.
+# It fails rather than passes, so a stale head can never be merged, even if
+# RPM lock fails or pushes nothing.
+#
 # The Preview job then compares build a of each image with main's newest
 # build in the image-digests ledger (scripts/repro/preview.py), and writes to
 # the summary what merging would do: change each image or not, through which
@@ -46,6 +54,7 @@ jobs:
       contents: read # check out this private repo
     outputs:
       build: ${{ steps.changes.outputs.build }}
+      stale: ${{ steps.sealed.outputs.stale }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -81,10 +90,27 @@ jobs:
           fi
           echo "build=${build}" >> "$GITHUB_OUTPUT"
 
+      # Whether every lockfile is as rpm-lock.py lock wrote it. A stale one
+      # means RPM lock is about to replace this head: no builds, and the
+      # Reproducible job fails. Checked on every run, whatever changed.
+      - name: Are the lockfiles sealed?
+        id: sealed
+        run: |
+          images=()
+          for lock in rpms/*.lock; do
+            images+=("$(basename "${lock}" .lock)")
+          done
+          if python3 scripts/rpm-lock.py sealed "${images[@]}"; then
+            echo "stale=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+            echo "A lockfile is stale; RPM lock rewrites it on this branch and the builds run on its commit." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
   build:
     name: Build ${{ matrix.image }} (${{ matrix.build }})
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.build == 'true' && needs.changes.outputs.stale == 'false'
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     permissions:
@@ -279,8 +305,8 @@ jobs:
 
   # The one check to require. It passes when both images' builds matched and
   # the preview passed, or when the PR changes nothing that goes into an
-  # image, and fails otherwise, including when a build or the change check
-  # itself failed or was cancelled.
+  # image, and fails otherwise, including when a lockfile is stale, or a
+  # build or the change check itself failed or was cancelled.
   result:
     name: Reproducible
     needs: [changes, build, compare, preview]
@@ -293,13 +319,18 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           BUILD_NEEDED: ${{ needs.changes.outputs.build }}
+          STALE: ${{ needs.changes.outputs.stale }}
           BUILD: ${{ needs.build.result }}
           COMPARE: ${{ needs.compare.result }}
           PREVIEW: ${{ needs.preview.result }}
         run: |
-          echo "changes: ${CHANGES}, build needed: ${BUILD_NEEDED}, build: ${BUILD}, compare: ${COMPARE}, preview: ${PREVIEW}"
+          echo "changes: ${CHANGES}, build needed: ${BUILD_NEEDED}, stale lockfile: ${STALE}, build: ${BUILD}, compare: ${COMPARE}, preview: ${PREVIEW}"
           if [[ "${CHANGES}" != success ]]; then
             echo "::error::Couldn't tell whether this changes an image's inputs"
+            exit 1
+          fi
+          if [[ "${STALE}" != false ]]; then
+            echo "::error::A lockfile is stale (the Changes job says which), so nothing was built. The RPM lock workflow rewrites it and pushes a lock commit, and this check runs in full on that; if no lock commit comes, RPM lock's run on this head says why"
             exit 1
           fi
           if [[ "${BUILD_NEEDED}" == false ]]; then

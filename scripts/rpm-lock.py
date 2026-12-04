@@ -21,11 +21,22 @@
       make <dir> a repository of exactly those packages (createrepo_c), which
       the installer then installs from and nothing else. Downloads are cached
       in $RPM_CACHE (default ~/.cache/alma-x86v2-xcp/rpms), by digest.
+      Refuses a stale lockfile (see `sealed`), unless RPM_LOCK_ALLOW_STALE=1.
+
+  rpm-lock.py sealed <image>...
+      Check that each rpms/<image>.lock is exactly what `lock` wrote: its
+      last line, the seal, is the SHA-256 of the rest of the file. Exits 1
+      when a lockfile is stale (edited since, as when Renovate bumps a
+      repository's revision: the rpm lines are still the old resolution, and
+      RPM lock will rewrite the file) or unsealed (written before lockfiles
+      were sealed).
 
 A locked build installs the same packages whatever the upstream repositories
 hold by then. Renovate notices when a repository's metadata changes (the
 revision in each `repo` line); .github/workflows/rpm-lock.yml then rewrites the
-lockfile from an unlocked build.
+lockfile from an unlocked build. Until then the lockfile is stale, and the
+seal says so, so that no build is spent on it (the Reproducibility workflow
+fails such a head at once, and RPM lock's commit replaces it).
 """
 
 import concurrent.futures
@@ -34,6 +45,7 @@ import hashlib
 import io
 import lzma
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -47,6 +59,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO_NS = {"repo": "http://linux.duke.edu/metadata/repo"}
 COMMON_NS = {"c": "http://linux.duke.edu/metadata/common"}
 USER_AGENT = "alma-x86v2-xcp-rpm-lock"
+# The last line of a lockfile `lock` wrote: the SHA-256 of every line above.
+SEAL = re.compile(r"# Seal: ([0-9a-f]{64})\n")
 
 
 def die(msg):
@@ -164,6 +178,9 @@ def lock(image, paths):
         "# repo  <name> <url> <metadata revision>",
         "# comps <repo> <path> <sha256>",
         "# rpm   <repo> <path> <sha256> <size>",
+        "#",
+        "# The last line seals the rest: its SHA-256. A Renovate bump breaks the",
+        "# seal, which marks the file stale until RPM lock rewrites it.",
     ]
     found = {}
     comps = []
@@ -189,9 +206,47 @@ def lock(image, paths):
         name, href, digest, size = found[p]
         lines.append(f"rpm {name} {href} {digest} {size}")
     path = os.path.join(ROOT, "rpms", f"{image}.lock")
+    body = "\n".join(lines) + "\n"
     with open(path, "w") as f:
-        f.write("\n".join(lines) + "\n")
+        f.write(body + f"# Seal: {hashlib.sha256(body.encode()).hexdigest()}\n")
     print(f"{path}: {len(wanted)} packages")
+
+
+def seal_state(image):
+    """'fresh' when rpms/<image>.lock is as `lock` wrote it, 'stale' when it
+    has been edited since, 'unsealed' when it has no seal."""
+    with open(os.path.join(ROOT, "rpms", f"{image}.lock"), "rb") as f:
+        lines = f.readlines()
+    m = SEAL.fullmatch(lines[-1].decode("ascii", "replace")) if lines else None
+    if not m:
+        return "unsealed"
+    return "fresh" if hashlib.sha256(b"".join(lines[:-1])).hexdigest() == m[1] else "stale"
+
+
+def sealed(images):
+    ok = True
+    for image in images:
+        path = f"rpms/{image}.lock"
+        state = seal_state(image)
+        if state == "fresh":
+            print(f"{path}: sealed, as rpm-lock.py lock wrote it")
+            continue
+        ok = False
+        if state == "stale":
+            print(
+                f"rpm-lock: {path} is stale: it changed after rpm-lock.py lock wrote it, as when Renovate "
+                "bumps a repository's revision. The RPM lock workflow rewrites it on this branch "
+                "(locally: RPM_LOCK=0 ./build.sh, then rpm-lock.py lock).",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"rpm-lock: {path} has no seal: it was written by an rpm-lock.py from before lockfiles were "
+                "sealed. Merge main into this branch, and the RPM lock workflow rewrites it.",
+                file=sys.stderr,
+            )
+    if not ok:
+        sys.exit(1)
 
 
 def read_lock(image):
@@ -287,6 +342,14 @@ def merge_comps(paths, out):
 
 def fetch(image, out):
     repos, comps, rpms = read_lock(image)
+    # A stale lockfile's rpm lines are an old resolution under new revisions:
+    # building from it is wasted work. An unsealed one is an old release's,
+    # which must still build.
+    if os.environ.get("RPM_LOCK_ALLOW_STALE") != "1" and seal_state(image) == "stale":
+        die(
+            f"rpms/{image}.lock is stale: it changed after rpm-lock.py lock wrote it. "
+            f"Rewrite it (RPM_LOCK=0 ./build.sh {image}, then rpm-lock.py lock), or let the RPM lock workflow."
+        )
     cache = os.environ.get("RPM_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "alma-x86v2-xcp", "rpms")
     if os.path.exists(out):
         shutil.rmtree(out)
@@ -316,6 +379,8 @@ def main():
         check_installed(sys.argv[2], sys.argv[3:])
     elif len(sys.argv) == 4 and sys.argv[1] == "fetch":
         fetch(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) >= 3 and sys.argv[1] == "sealed":
+        sealed(sys.argv[2:])
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

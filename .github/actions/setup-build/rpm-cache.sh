@@ -103,7 +103,9 @@ case "${cmd}" in
     complete=true
     for image in "${images[@]}"; do
       out="$(mktemp -d)"
-      if ! RPM_CACHE="${cache}" python3 scripts/rpm-lock.py fetch "${image}" "${out}/${image}"; then
+      # A stale lockfile (a Renovate bump, before RPM lock rewrites it) is
+      # still cached: RPM lock's run on it mostly locks the same packages.
+      if ! RPM_LOCK_ALLOW_STALE=1 RPM_CACHE="${cache}" python3 scripts/rpm-lock.py fetch "${image}" "${out}/${image}"; then
         echo "::warning::Couldn't fetch every package rpms/${image}.lock locks; the RPM cache won't be saved"
         complete=false
       fi
