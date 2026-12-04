@@ -4,29 +4,30 @@ name: Release check
 # each image from main, and compare it with the latest full release.
 #
 #   - The same .vhd as the release: nothing to release.
-#   - A different .vhd: rebuild the release's own tag on today's runner (the
-#     counterfactual: rebuild.yml, called as a reusable workflow). If that
-#     still gives the published bytes, the runner and upstream haven't moved,
-#     so the difference is the repo's, and the changes since the tag
-#     (release/inputs.toml, through scripts/release-inputs.py) say whether
-#     it releases. If it doesn't, the cause is usually outside the repo:
-#     drift. Two exceptions: the rebuild uses main's setup-build, so when
-#     that changed since the tag, nothing can be attributed (held); and when
-#     the tag still rebuilds but the table says nothing that can change the
-#     image changed, it's drift whose suspect is a misclassified path.
+#   - A different .vhd: find where it changed. Every build of main goes into
+#     the image-digests ledger, so the image's path from the release to
+#     main's head runs through each commit's first build. A commit that left
+#     the image as it was needs nothing; one that changed it is explained by
+#     its classes (release/inputs.toml, through scripts/release-inputs.py):
+#     Packages, Installer ISO and Image definition release, Build tooling
+#     needs the image-change-expected label, and anything else is drift.
+#     Merges are serialized (main's ruleset requires a PR to be up to date),
+#     so each step is usually one commit.
+#
+# Nothing is rebuilt on a push: the Reproducibility workflow keeps two builds
+# of a commit identical, so a build from minutes before stands. Drift is the
+# daily run's: it rebuilds the release's tag (rebuild.yml, as a reusable
+# workflow), which has to give the published bytes, and main's head, built
+# again, has to match its first build.
 #
 # scripts/release-check.py holds the rules and says what each outcome means.
 # Drift, a held release and a broken build each keep one GitHub issue open
 # (labels drift, release-held, build-broken): later runs comment on it when
 # the report changes, and a run that no longer finds it says so.
 #
-# Every build of main also goes into the image-digests ledger, so a PR's
-# preview (reproducibility.yml) and a drift report can say which commit an
-# image changed at.
-#
 # SHADOW MODE: for now this only reports what it would do, in the run's
 # summary and the issues (titled [shadow]). Its runs stay green unless a
-# build fails (main's, or the rebuild of the tag) or the check itself breaks;
+# build fails (main's, or the daily rebuild of the tag) or the check itself breaks;
 # a rebuild that differs is evidence, not a failure. release.yml's schedule
 # still makes the releases.
 # Once its verdicts have been right for a week or two, it takes over: it
@@ -37,8 +38,8 @@ name: Release check
 on:
   push:
     branches: [main]
-  # Daily, with no new commits a proof that the latest release still
-  # rebuilds; it also covers a push run that failed or was replaced. After
+  # Daily: the drift check (the release rebuilt, main's head built again);
+  # it also covers a push run that failed or was replaced. After
   # release.yml's daily 09:37 run, so a new release is checked the same day.
   schedule:
     - cron: "13 11 * * *"
@@ -57,7 +58,8 @@ permissions: {}
 # whatever started it. A replaced run on main is a commit without a ledger
 # entry (the daily run still checks main's head); a replaced manual run is
 # lost, approve reason and all; and a manual run on a branch can replace a
-# pending run on main, which then records nothing and raises no alerts.
+# pending run on main, which then records nothing and raises no alerts. A
+# commit without a ledger entry is judged together with the next one.
 concurrency:
   group: release-check
   cancel-in-progress: false
@@ -128,7 +130,7 @@ jobs:
           ls -l "${plan}/base"
 
       # What changed since the release, per image, and per commit with its
-      # PRs' labels (for Build tooling's image-change-expected rule).
+      # classes and its PRs' labels, which decide judges each change by.
       - name: Classify the changes since the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -207,59 +209,13 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-  # Which images differ from the release, and so need the counterfactual.
-  triage:
-    name: Triage
-    needs: [plan, build]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: read # check out the repo
-    outputs:
-      images: ${{ steps.differs.outputs.images }}
-      needed: ${{ steps.differs.outputs.needed }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Download the plan
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: release-check-plan
-          path: ${{ runner.temp }}/plan
-
-      # A build that failed has no snapshot; decide reports it.
-      - name: Download the snapshots
-        continue-on-error: true
-        uses: actions/download-artifact@v8.0.2
-        with:
-          pattern: check-*
-          path: ${{ runner.temp }}/snapshots
-
-      - name: Which images differ
-        id: differs
-        env:
-          TAG: ${{ needs.plan.outputs.tag }}
-          BASE_COMMIT: ${{ needs.plan.outputs.base-commit }}
-        run: |
-          mkdir -p "${RUNNER_TEMP}/snapshots"
-          images="$(python3 scripts/release-check.py differs \
-            --base-dir "${RUNNER_TEMP}/plan/base" --base-tag "${TAG}" --base-commit "${BASE_COMMIT}" \
-            --head "${GITHUB_SHA}" --snapshots "${RUNNER_TEMP}/snapshots" | jq -c .images)"
-          echo "Differ from ${TAG}: ${images}"
-          {
-            echo "images=${images}"
-            echo "needed=$([[ "${images}" != "[]" ]] && echo true || echo false)"
-          } >> "$GITHUB_OUTPUT"
-
-  # The release's tag, rebuilt on today's runner, for the images that differ.
-  counterfactual:
-    name: Counterfactual
-    needs: [plan, triage]
-    if: ${{ !cancelled() && needs.triage.outputs.needed == 'true' }}
+  # The daily drift check: the release's tag, rebuilt on today's runner,
+  # has to give its published bytes. Not on a push: it's the slow part, and
+  # the ledger attributes a push's change without it.
+  rebuild:
+    name: Rebuild the release
+    needs: plan
+    if: ${{ github.event_name != 'push' }}
     permissions:
       contents: read # check out the repo and download the release's assets
     # A local reusable workflow runs from this run's own commit, as
@@ -267,14 +223,13 @@ jobs:
     uses: ./.github/workflows/rebuild.yml # zizmor: ignore[self-repository]
     with:
       tag: ${{ needs.plan.outputs.tag }}
-      images: ${{ needs.triage.outputs.images }}
       # A rebuild that differs is evidence for decide, not a failed run.
       report-only: true
 
   decide:
     name: Decide
-    needs: [plan, build, triage, counterfactual]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.triage.result == 'success' }}
+    needs: [plan, build, rebuild]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -300,15 +255,18 @@ jobs:
           pattern: check-*
           path: ${{ runner.temp }}/snapshots
 
-      - name: Download the counterfactual
-        if: needs.triage.outputs.needed == 'true'
+      # A rebuild that didn't finish has no snapshot; decide reports it.
+      - name: Download the release's rebuild
+        if: github.event_name != 'push'
         continue-on-error: true
         uses: actions/download-artifact@v8.0.2
         with:
           pattern: rebuild-*
-          path: ${{ runner.temp }}/counterfactual
+          path: ${{ runner.temp }}/rebuild
 
-      # For the report: where in the ledger an image first changed.
+      # Main's builds since the release, by commit: what decide attributes
+      # each change with. Without it, every change since the release is
+      # judged as one, which holds more than it needs to.
       - name: Fetch the ledger
         env:
           GH_TOKEN: ${{ github.token }}
@@ -316,7 +274,7 @@ jobs:
           ledger="${RUNNER_TEMP}/ledger.jsonl"
           if ! gh api -H "Accept: application/vnd.github.raw+json" \
               "repos/${GH_REPO}/contents/ledger.jsonl?ref=image-digests" >"${ledger}"; then
-            echo "::warning::Couldn't read the image-digests ledger; the report won't say where an image first changed"
+            echo "::warning::Couldn't read the image-digests ledger; every change since the release is judged as one"
             : >"${ledger}"
           fi
 
@@ -338,11 +296,14 @@ jobs:
           TAG: ${{ needs.plan.outputs.tag }}
           BASE_COMMIT: ${{ needs.plan.outputs.base-commit }}
           APPROVE: ${{ inputs.approve }}
-          REBUILT: ${{ needs.triage.outputs.images }}
+          EVENT: ${{ github.event_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          mkdir -p "${RUNNER_TEMP}/snapshots" "${RUNNER_TEMP}/counterfactual"
+          mkdir -p "${RUNNER_TEMP}/snapshots" "${RUNNER_TEMP}/rebuild"
           args=(--shadow)
+          if [[ "${EVENT}" != push ]]; then
+            args+=(--release-rebuild "${RUNNER_TEMP}/rebuild")
+          fi
           drift="$(python3 scripts/release-check.py open-issue drift)"
           if [[ -n "${drift}" ]]; then
             args+=(--drift-open "${drift}")
@@ -352,10 +313,8 @@ jobs:
           fi
           python3 scripts/release-check.py decide "${args[@]}" \
             --base-dir "${RUNNER_TEMP}/plan/base" --base-tag "${TAG}" --base-commit "${BASE_COMMIT}" \
-            --head "${GITHUB_SHA}" --classification "${RUNNER_TEMP}/plan/classification.json" \
-            --commits "${RUNNER_TEMP}/plan/commits.json" --failures "${RUNNER_TEMP}/failures.json" \
-            --snapshots "${RUNNER_TEMP}/snapshots" --counterfactual "${RUNNER_TEMP}/counterfactual" \
-            --counterfactual-images "${REBUILT}" \
+            --head "${GITHUB_SHA}" --commits "${RUNNER_TEMP}/plan/commits.json" \
+            --failures "${RUNNER_TEMP}/failures.json" --snapshots "${RUNNER_TEMP}/snapshots" \
             --ledger "${RUNNER_TEMP}/ledger.jsonl" --run-url "${RUN_URL}" \
             --summary "$GITHUB_STEP_SUMMARY" >"${RUNNER_TEMP}/outcome.json"
 

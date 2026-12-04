@@ -4,10 +4,11 @@
 The ledger is ledger.jsonl on the orphan branch image-digests, one JSON object
 per line, only ever appended to. Each entry records one image built from one
 commit: its .vhd's SHA-256 and content digest, what built it (a release, or a
-check build) and on what runner. With it, the first commit whose image left a
-release's digests is known, and its diff is usually one PR. The ledger only
-narrows attribution: what to release is decided from the published releases'
-assets, so a wrong entry can mislead triage but can't cause a release.
+check build) and on what runner. The release check attributes an image's
+change since a release commit by commit from it (scripts/release-check.py):
+a commit whose first build left the image as it was needs nothing. So the
+ledger bears on what releases, and only the release App may append to it
+(rulesets), never rewrite it.
 
 Usage:
   release-ledger.py from-release [--tag TAG] [--commit SHA] RELEASE_JSON > entries.jsonl
