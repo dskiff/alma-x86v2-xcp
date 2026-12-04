@@ -244,9 +244,9 @@ jobs:
       # runner has, but only 4 GiB: that is enough for the text-mode install
       # and leaves the host room for QEMU.
       #
-      # A failed build deletes its directory, serial.log included, so the
-      # guest's console is copied into the job log as it's written. The prefix
-      # stops a guest line from starting with "::" (a workflow command).
+      # A failed build deletes its directory, serial.log included, so
+      # watch-install.sh copies the guest's console into the job log as it's
+      # written, and stops the build at once if the install fails.
       - name: Build
         env:
           PKR_VAR_accelerator: kvm
@@ -255,13 +255,7 @@ jobs:
           # scripts/finalize.sh: fail rather than ship a VHD it couldn't normalize.
           FINALIZE_REQUIRE_NORMALIZE: "1"
         run: |
-          (
-            shopt -s nullglob
-            until logs=(output/"alma_${IMAGE#alma}"_*/serial.log); ((${#logs[@]})); do
-              sleep 5
-            done
-            tail -n +1 -F "${logs[0]}" 2>/dev/null | sed -u 's/^/serial| /'
-          ) &
+          scripts/repro/watch-install.sh "${IMAGE}" &
           watcher=$!
           trap 'pkill -P "${watcher}" || true; kill "${watcher}" 2>/dev/null || true' EXIT
           PKR_VAR_cpus="$(nproc)" ./build.sh "${IMAGE}"
