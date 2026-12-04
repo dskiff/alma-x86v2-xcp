@@ -23,7 +23,9 @@ reference; this file is the short version for working in the repo.
   waits for the lock commit.
 - Reproducibility comes from the lockfiles, `scripts/normalize.sh` (clamps
   timestamps to the newest package's build time, removes shutdown writes) and
-  `scripts/repack-xfs.sh` (rebuilds each XFS so files land in the same place).
+  `scripts/repack-xfs.sh` (rebuilds each XFS so files land in the same place,
+  and writes every log sector: XCP-ng may import onto storage it doesn't
+  zero, so the boot test fills the VHD's unstored blocks with junk first).
   Byte-identical output needs Linux, root and the pinned xfsprogs; it's only
   guaranteed on GitHub's `ubuntu-26.04` runners with KVM.
 - Compare `.vhd` and `.content-digest`, not the `.vhd.zst` or the evidence
@@ -62,19 +64,25 @@ reference; this file is the short version for working in the repo.
   release tags and the `image-digests` branch (`ledger.jsonl`, every
   release's and every main build's digests) are written only by the release
   App from the `release` environment; tags can't be moved or deleted.
-- **Release** (`release.yml`) publishes: on the first and third Monday (a
-  daily cron checks), when a template's ISO changes, or by hand with a
-  reason. A manual run from another branch makes a pre-release, tagged
-  `pre/v0.<date>.<patch>-pre.<n>`.
-- **Release check** (`release-check.yml`) builds main on every push and
-  daily, compares with the latest release, and walks the ledger commit by
-  commit to explain any change: packages, ISO and image definition release;
-  build tooling holds without `image-change-expected`; anything else is
-  drift. It is in shadow mode for now: it reports and opens issues (labels
-  `drift`, `release-held`, `build-broken`) but doesn't release.
-- Its daily run also rebuilds the latest full release from its tag
-  (`rebuild.yml`, also runnable by hand); a mismatch with the published
-  bytes is drift and opens or updates the `drift` issue.
+- Releases are hash-driven, with no schedule. **Release check**
+  (`release-check.yml`) builds main on every push and daily, compares each
+  `.vhd` with the latest release, and walks the ledger commit by commit to
+  explain any change by its classes: packages, ISO and image definition
+  release; build tooling holds unless its PR had `image-change-expected`;
+  anything else is drift. If every change is explained, it calls
+  **Release** (`release.yml`) in the same run, which rebuilds and publishes
+  only if each image matches the check's bytes, only from main's head, and
+  only if the latest release is still the one compared against. Rules live
+  in `scripts/release-check.py`.
+- Holds, drift and broken builds don't release; each keeps one issue open
+  (labels `release-held`, `drift`, `build-broken`), and an open drift issue
+  holds explained changes too. To release past them, run Release check by
+  hand on main with an `approve` reason.
+- The daily run also rebuilds the latest full release from its tag
+  (`rebuild.yml`, also runnable by hand); a mismatch with the published bytes
+  is drift.
+- Running Release by hand releases main as it is; from any other branch it
+  makes a pre-release, tagged `pre/v0.<date>.<patch>-pre.<n>`.
 
 ## Conventions
 
