@@ -46,7 +46,7 @@ class Compare(unittest.TestCase):
         b = snapshot(self.dir / "b", A, B)
         summary = self.dir / "summary.md"
         summary.write_text("## alma9\n")
-        p = self.run_script("--check", "--summary", str(summary), str(a), str(b))
+        p = self.run_script("--summary", str(summary), str(a), str(b))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("byte for byte identical", p.stdout)
         self.assertEqual(summary.read_text(), "## alma9\n" + p.stdout, "appends the whole report")
@@ -55,19 +55,17 @@ class Compare(unittest.TestCase):
     def test_differs(self):
         a = snapshot(self.dir / "a", A, A)
         b = snapshot(self.dir / "b", B, B)
-        p = self.run_script("--check", str(a), str(b))
+        p = self.run_script(str(a), str(b))
         self.assertEqual(p.returncode, 1)
         self.assertEqual(
             p.stderr.strip(),
             "compare.py: the VHDs aren't byte for byte identical and the content digests differ",
         )
-        # Without --check it only reports.
-        self.assertEqual(self.run_script(str(a), str(b)).returncode, 0)
 
     def test_only_the_vhd_differs(self):
         a = snapshot(self.dir / "a", A, B)
         b = snapshot(self.dir / "b", B, B)
-        p = self.run_script("--check", str(a), str(b))
+        p = self.run_script(str(a), str(b))
         self.assertEqual(p.returncode, 1)
         self.assertEqual(p.stderr.strip(), "compare.py: the VHDs aren't byte for byte identical")
 
@@ -76,7 +74,7 @@ class Compare(unittest.TestCase):
         b = snapshot(self.dir / "b", A, B)
         (b / "files.sha256").write_text("garbage\n")
         summary = self.dir / "summary.md"
-        p = self.run_script("--check", "--summary", str(summary), str(a), str(b))
+        p = self.run_script("--summary", str(summary), str(a), str(b))
         self.assertEqual(p.returncode, 2, "couldn't compare, which isn't 'differs' (1)")
         self.assertIn("bad line 'garbage'", p.stderr)
         self.assertIn("## Content digest", p.stdout)
@@ -84,7 +82,7 @@ class Compare(unittest.TestCase):
         self.assertEqual(summary.read_text(), p.stdout)
 
     def test_bad_arguments_are_an_error(self):
-        self.assertEqual(self.run_script("--check", "only-one").returncode, 2)
+        self.assertEqual(self.run_script("only-one").returncode, 2)
 
     def append(self, used: int, markdown: str, limit: int) -> str:
         """What append_summary adds to a summary already `used` bytes long."""

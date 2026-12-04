@@ -201,15 +201,11 @@ def read_snapshot(snapshot: Path) -> dict | None:
     runner = snapshot / "runner.txt"
     if not runner.is_file():
         fail(f"{snapshot} has no runner.txt")
-    os_release = snapshot / "evidence" / "os-release"
-    m = re.search(r'^VERSION_ID="?([0-9]+\.[0-9]+)"?$', os_release.read_text(), re.M) if os_release.is_file() else None
-    if m is None:
-        fail(f"{os_release} has no VERSION_ID")
     return {
         **build,
         "runner": parse_runner(runner.read_text()),
         # For the ledger entry.
-        "almalinux": m.group(1),
+        "almalinux": release_common.almalinux_version(snapshot / "evidence" / "os-release"),
     }
 
 

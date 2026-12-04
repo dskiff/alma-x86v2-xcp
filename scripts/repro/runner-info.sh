@@ -19,6 +19,8 @@
 # ImageOS and ImageVersion are set by GitHub's hosted runners, such as
 # ubuntu26 and 20261130.1; elsewhere they are "unknown".
 
+# No -x: the file it writes is the record, and tracing each probe would
+# bury it, in every build job's log.
 set -eu -o pipefail
 
 if [[ $# -ne 1 ]]; then

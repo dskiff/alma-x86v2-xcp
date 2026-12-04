@@ -94,6 +94,24 @@ def parse_runner(text: str) -> dict[str, str]:
     return info
 
 
+OS_RELEASE_VERSION = re.compile(r'^VERSION_ID="?([0-9]+\.[0-9]+)"?$', re.M)
+
+
+def almalinux_version(os_release: Path) -> str:
+    """The AlmaLinux version (X.Y) an image installed: VERSION_ID in its
+    os-release, as the build evidence keeps it. fail() when the file or the
+    line isn't there.
+
+    The one parser: release.yml's Package step names the assets after it
+    (through this file's almalinux-version verb), and release-check.py
+    records it in ledger entries.
+    """
+    m = OS_RELEASE_VERSION.search(os_release.read_text()) if os_release.is_file() else None
+    if m is None:
+        fail(f"{os_release} has no VERSION_ID")
+    return m.group(1)
+
+
 def read_snapshot(snapshot: Path) -> dict[str, str] | None:
     """The .vhd's SHA-256 and the content digest of scripts/repro/snapshot.sh's output.
 
@@ -221,3 +239,11 @@ def gh_text(path: str, timeout: float = 300) -> str:
     except RuntimeError:
         return ""
     return data if status < 300 else ""
+
+
+# For the workflows' shell steps: python3 scripts/release_common.py almalinux-version FILE
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or sys.argv[1] != "almalinux-version":
+        print("Usage: release_common.py almalinux-version <os-release>", file=sys.stderr)
+        sys.exit(2)
+    print(almalinux_version(Path(sys.argv[2])))

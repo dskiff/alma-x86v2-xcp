@@ -27,6 +27,8 @@
 # same way, inline: it checks nothing out, so it can't run this script. A
 # change to one belongs in the other.
 
+# No -x: xtrace would print the key's PEM, the JWT and the token as it
+# expands them, with only the Actions log's masking between them and the log.
 set -euo pipefail
 
 api_url=${GITHUB_API_URL:-https://api.github.com}

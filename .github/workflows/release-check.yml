@@ -70,6 +70,9 @@ concurrency:
 
 env:
   GH_REPO: ${{ github.repository }}
+  # This run's page, for the scripts to link to. In a called workflow,
+  # github.run_id is the caller's run.
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
 defaults:
   run:
@@ -294,7 +297,6 @@ jobs:
           BASE_COMMIT: ${{ needs.plan.outputs.base-commit }}
           APPROVE: ${{ inputs.approve }}
           EVENT: ${{ github.event_name }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p "${RUNNER_TEMP}/snapshots" "${RUNNER_TEMP}/rebuild"
           args=()
@@ -434,8 +436,6 @@ jobs:
       # downloaded data.
       - name: List the builds
         id: entries
-        env:
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           entries="${RUNNER_TEMP}/entries.jsonl"
           mkdir -p "${RUNNER_TEMP}/snapshots"

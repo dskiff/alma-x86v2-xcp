@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Report every difference between two snapshots of the same image's build.
 
-Usage: compare.py [--check] [--summary FILE] <snapshot A> <snapshot B>
+Usage: compare.py [--summary FILE] <snapshot A> <snapshot B>
 
 The snapshots are scripts/repro/snapshot.sh's output directories. The
-report (Markdown) goes to stdout. With --check, it exits 1 when the two
-builds' VHDs differ, byte for byte or in their content digests
-(scripts/image-digest.sh), and 0 when both match, and says what differs in
-one line on stderr; without, it exits 0 when it could compare them. The
-content digest says which part of the image differs; the VHD's bytes are what
-a release publishes.
+report (Markdown) goes to stdout. It exits 1 when the two builds' VHDs
+differ, byte for byte or in their content digests (scripts/image-digest.sh),
+and says what differs in one line on stderr; 0 when both match. The content
+digest says which part of the image differs; the VHD's bytes are what a
+release publishes.
 
 Exit status 2 means the comparison couldn't be made (a damaged snapshot, a
 bug, bad arguments), which is never a verdict: callers tell it from 1. The
@@ -36,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import release_common  # noqa: E402
 from release_common import read_sums  # noqa: E402
 
-# Exit statuses: DIFFERS is --check's verdict; ERROR (also release_common's
+# Exit statuses: DIFFERS is the verdict; ERROR (also release_common's
 # fail() here, and argparse's usage error) is a comparison that wasn't made.
 DIFFERS = 1
 ERROR = 2
@@ -277,7 +276,6 @@ def append_summary(path: str, markdown: str) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    p.add_argument("--check", action="store_true", help="exit 1 when the VHDs or their content digests differ")
     p.add_argument("--summary", metavar="FILE", help="also append the report, cut to fit, to this step summary")
     p.add_argument("a_dir", metavar="A")
     p.add_argument("b_dir", metavar="B")
@@ -298,7 +296,7 @@ def main() -> None:
         if args.summary:
             append_summary(args.summary, out.getvalue())
 
-    if args.check and not (same and same_vhd):
+    if not (same and same_vhd):
         what = []
         if not same_vhd:
             what.append("the VHDs aren't byte for byte identical")
