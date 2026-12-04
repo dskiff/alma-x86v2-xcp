@@ -500,7 +500,6 @@ def result(head: str = SHA1, message: str = "alma9 drifted", details: list | Non
         "head": head,
         "base": {"tag": TAG, "commit": "0" * 40},
         "run_url": f"https://example.org/runs/{head[:4]}",
-        "shadow": True,
         "outcome": "drift",
         "message": "Drift",
         "images": [image],
@@ -554,7 +553,7 @@ class AlertTest(unittest.TestCase):
         gh.run(result())
         self.assertEqual(gh.labels, set(rc.ALERTS))
         issue = gh.issues["drift"]
-        self.assertTrue(issue["title"].startswith("[shadow] "))
+        self.assertEqual(issue["title"], rc.ALERTS["drift"]["title"])
         # The same condition at a new head, on another host: no new comment.
         gh.run(result(head=SHA2))
         self.assertEqual(issue["comments"], [])
@@ -589,16 +588,10 @@ class AlertTest(unittest.TestCase):
         self.assertIn(f"label it {rc.LABEL}", body)
         self.assertLess(body.index(rc.LABEL), body.index("To release anyway"))
 
-    def test_approval_in_shadow_mode_leaves_the_alert(self):
+    def test_approval(self):
         gh = FakeGitHub()
         gh.run(result())
-        gh.run(result(head=SHA2, message="other", outcome="approved", overridden=["drift"]))
-        self.assertNotIn("Released past", "".join(gh.issues["drift"]["comments"]))
-
-    def test_approval_when_live(self):
-        gh = FakeGitHub()
-        gh.run(result(shadow=False))
-        approved = result(shadow=False, outcome="approved", message="Approved by hand (x)", overridden=["drift"])
+        approved = result(outcome="approved", message="Approved by hand (x)", overridden=["drift"])
         gh.run(approved)
         gh.run(approved)
         comments = gh.issues["drift"]["comments"]
@@ -675,9 +668,17 @@ class CliTest(unittest.TestCase):
         head = self.repo.edit("rpms/alma9.lock", "bash-5.1.rpm", "bash-5.2.rpm")
         self.snapshot(self.snapshots / "check-alma9", F, F)
         self.snapshot(self.snapshots / "check-alma10", C, D)
-        out = self.decide(head, "--shadow", "--approve", "")
+        out = self.decide(head, "--approve", "")
         self.assertEqual((out["outcome"], out["release"]), ("release", True))
         self.assertEqual([i["verdict"] for i in out["images"]], ["release", "same"])
+        self.assertEqual(
+            out["reasons"],
+            [
+                "Release: alma9 changed, through reviewed changes",
+                "alma9 changed (content changed): Packages",
+                f"alma10 is byte for byte the same as {TAG}",
+            ],
+        )
 
     def test_tool_bump_then_package_bump_releases(self):
         tooling = self.repo.commit({"build.sh": "#!/bin/bash\n# new\n"})

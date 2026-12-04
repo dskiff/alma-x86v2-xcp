@@ -20,10 +20,10 @@ script does everything after the builds:
   release-check.py decide --base-dir DIR --base-tag TAG --base-commit SHA --head SHA
                           --commits FILE --snapshots DIR [--ledger FILE]
                           [--release-rebuild DIR] [--failures FILE] [--drift-open N]
-                          [--approve REASON] [--shadow] [--run-url URL]
+                          [--approve REASON] [--run-url URL]
                           [--summary FILE] > outcome.json
-      The verdict for each image, the run's outcome, and the alerts to raise
-      and to clear.
+      The verdict for each image, the run's outcome, the alerts to raise and
+      to clear, and when it releases, the reasons for the release notes.
 
   release-check.py alert OUTCOME_JSON
       Opens, comments on, or clears the GitHub issues the outcome calls for:
@@ -78,9 +78,8 @@ issue is told it cleared only when every image checked its label and none
 raised it. Only the daily run checks drift: a push run doesn't rebuild the
 release, so it can't say a drift issue cleared.
 
-decide exits 0 once it has a verdict; the workflow decides what is red. In
-shadow mode the outcome says what the check would do, and nothing is
-released.
+decide exits 0 once it has a verdict; the workflow decides what is red, and
+calls the Release workflow when the outcome releases (release or approved).
 """
 
 from __future__ import annotations
@@ -676,17 +675,20 @@ def decide(images: list[dict], *, drift_open: int | None, approve: str | None) -
     }
 
 
+def release_reasons(run: dict, images: list[dict]) -> list[str]:
+    """Why the release happens, one line each, for its notes (release-notes.sh's reasons.txt)."""
+    return [run["message"]] + [i["message"] for i in images]
+
+
 # Reporting
 
 
 def summary(result: dict) -> str:
     tag = result["base"]["tag"]
-    mode = " (shadow mode: reports only, releases nothing)" if result["shadow"] else ""
-    action = "would release" if result["shadow"] else "releases"
     lines = [
-        f"## Release check{mode}",
+        "## Release check",
         "",
-        f"**{result['message']}.**" + (f" The release check {action}." if result["release"] else ""),
+        f"**{result['message']}.**",
         "",
         f"Main's head `{result['head'][:12]}` against {tag} (`{result['base']['commit'][:12]}`).",
         "",
@@ -755,8 +757,6 @@ def alert_body(result: dict, label: str) -> tuple[str, str]:
         lines.append("To release anyway, run the Release check by hand with an approve reason.")
     else:
         lines.append("Nothing is released until main's images build again.")
-    if result["shadow"]:
-        lines += ["", "_Shadow mode: the release check only reports; the existing release schedule still releases._"]
     lines += ["", f"<!-- release-check:fingerprint={fingerprint} -->"]
     return "\n".join(lines) + "\n", fingerprint
 
@@ -807,7 +807,6 @@ def comment(repo: str, issue: dict, text: str, fingerprint: str) -> None:
 
 
 def alert(result: dict, repo: str) -> None:
-    prefix = "[shadow] " if result["shadow"] else ""
     run = result["run_url"] or "unknown"
     for label, meta in ALERTS.items():
         if not gh_exists(f"repos/{repo}/labels/{label}"):
@@ -818,9 +817,8 @@ def alert(result: dict, repo: str) -> None:
             )
         issue = open_issue(repo, label)
         last = (FINGERPRINT.findall(issue.get("body") or "") or [None])[-1] if issue else None
-        if label in result["overridden"] and not result["shadow"]:
-            # An approval released past it. In shadow mode nothing was
-            # released, so the alert stands and the next run raises it again.
+        if label in result["overridden"]:
+            # An approval released past it.
             if issue is not None and last != "approved":
                 comment(repo, issue, f"Released past this by hand in run {run}: {result['message']}.\n", "approved")
                 print(f"{label}: approved on #{issue['number']}")
@@ -828,7 +826,7 @@ def alert(result: dict, repo: str) -> None:
             body, fingerprint = alert_body(result, label)
             if issue is None:
                 created = gh(
-                    "POST", f"repos/{repo}/issues", {"title": prefix + meta["title"], "body": body, "labels": [label]}
+                    "POST", f"repos/{repo}/issues", {"title": meta["title"], "body": body, "labels": [label]}
                 )
                 print(f"{label}: opened #{created['number']}")
             elif last == fingerprint:
@@ -976,11 +974,11 @@ def cmd_decide(args: argparse.Namespace) -> int:
     run = decide(images, drift_open=args.drift_open, approve=approve)
     result = {
         "schema": 1,
-        "shadow": args.shadow,
         "base": {"tag": args.base_tag, "commit": args.base_commit},
         "head": args.head,
         "run_url": args.run_url,
         **run,
+        "reasons": release_reasons(run, images) if run["release"] else [],
         "images": images,
         "commits": commits,
         "failures": [f for f in failures if f["kind"] == "other"],
@@ -1044,7 +1042,6 @@ def main() -> int:
     x.add_argument("--ledger", type=Path, help="ledger.jsonl: the builds of main's commits since the release")
     x.add_argument("--drift-open", type=int, help="the number of an open drift issue")
     x.add_argument("--approve", help="release whatever differs, with this reason (accept-drift)")
-    x.add_argument("--shadow", action="store_true")
     x.add_argument("--run-url")
     x.add_argument("--summary", type=Path, help="append the Markdown summary to this file")
 
