@@ -161,13 +161,29 @@ jobs:
           persist-credentials: false
           path: tools
 
-      # The release's commit (or the release check's target), for the build.
+      # The release's commit, for the build. With history, for a target the
+      # release check names after the tag.
       - name: Checkout release
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ matrix.ref }}
+          ref: refs/tags/${{ needs.release.outputs.tag }}
+          fetch-depth: ${{ matrix.ref == format('refs/tags/{0}', needs.release.outputs.tag) && 1 || 0 }}
           path: src
+
+      # A target after the tag: only a commit between the tag and this run's
+      # own commit (main's, in the release check), so nothing that hasn't
+      # been merged is built here, with access to main's caches.
+      - name: Check out the target
+        if: matrix.ref != format('refs/tags/{0}', needs.release.outputs.tag)
+        run: |
+          if ! git -C src merge-base --is-ancestor "refs/tags/${TAG}" "${REF}" \
+            || ! git -C src merge-base --is-ancestor "${REF}" "${GITHUB_SHA}"; then
+            echo "::error::${REF} isn't a commit between ${TAG} and ${GITHUB_SHA}"
+            exit 1
+          fi
+          git -C src checkout -q --detach "${REF}"
+          echo "Building ${REF}, after ${TAG}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # The Packer version and plugins come from the release's own
       # devbox.json and templates, and so do QEMU, xfsprogs and LVM
