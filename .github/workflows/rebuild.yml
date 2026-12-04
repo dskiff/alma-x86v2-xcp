@@ -157,19 +157,14 @@ jobs:
           ls -l "${assets}"
 
       # As release.yml builds it, release variable included (it goes only into
-      # the build evidence's build_info.yaml).
+      # the build evidence's build_info.yaml): the release's tree, with this
+      # commit's build step.
       - name: Build
-        working-directory: src
+        id: build
         env:
-          PKR_VAR_accelerator: kvm
-          PKR_VAR_memory: "4096"
           PKR_VAR_release: ${{ env.VERSION }}
           FINALIZE_REQUIRE_NORMALIZE: "1"
-        run: |
-          ../tools/scripts/repro/watch-install.sh "${IMAGE}" &
-          watcher=$!
-          trap 'pkill -P "${watcher}" || true; kill "${watcher}" 2>/dev/null || true' EXIT
-          PKR_VAR_cpus="$(nproc)" ./build.sh "${IMAGE}"
+        run: tools/scripts/repro/ci-build.sh "${IMAGE}" --src src
 
       # The whole report goes to the log; the step summary gets as much as fits
       # in its 1 MiB. Fails when the VHD or its content digest differs from
@@ -177,6 +172,7 @@ jobs:
       - name: Compare with the release
         env:
           REPORT_ONLY: ${{ inputs.report-only }}
+          BUILD_DIR: ${{ steps.build.outputs.dir }}
         run: |
           snapshots="${RUNNER_TEMP}/snapshots"
           shopt -s nullglob
@@ -186,14 +182,8 @@ jobs:
             echo "::error::${TAG} doesn't have one .SHA256SUMS and one .evidence.tar.gz for ${IMAGE}"
             exit 1
           fi
-          builds=(src/output/alma_"${IMAGE#alma}"_*/)
-          if [[ ${#builds[@]} -ne 1 ]]; then
-            echo "::error::Expected one ${IMAGE} build directory in src/output, found ${#builds[@]}: $(ls -la src/output 2>&1 | tr '\n' ' ')"
-            exit 1
-          fi
           tools/scripts/repro/release-snapshot.sh "${sums[0]}" "${evidence[0]}" "${snapshots}/release"
-          tools/scripts/repro/snapshot.sh "${builds[0]}" "${snapshots}/rebuild"
-          tools/scripts/repro/runner-info.sh "${snapshots}/rebuild/runner.txt"
+          tools/scripts/repro/snapshot.sh "${BUILD_DIR}" "${snapshots}/rebuild"
           # Which of the runner's tools moved since the release: the first
           # thing to look at when the rebuild differs.
           runner_diff="$(diff "${snapshots}/release/runner.txt" "${snapshots}/rebuild/runner.txt" || true)"
