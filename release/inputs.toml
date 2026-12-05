@@ -133,6 +133,7 @@ globs = [
   "scripts/disk.sh",
   "scripts/lvm-*.py",
   "scripts/rpmdb-times.py",
+  "scripts/shadow-dates.py",
   "scripts/vhd-footer.py",
   "scripts/image-digest.sh",
   "scripts/manifest.py",
