@@ -10,9 +10,10 @@
 # NetworkManager its lease and timestamps, and the logs get the shutdown's
 # own lines. Each of these differs between two builds, and the random seed
 # would be shared by every clone. This removes them, sets the RPM database's
-# install times to <epoch>, then sets every timestamp later than <epoch> (the
-# newest package's build time) to <epoch>, so that files the install
-# generated carry the same times in every build.
+# install times and the shadow files' password-change days to <epoch>, then
+# sets every timestamp later than <epoch> (the newest package's build time)
+# to <epoch>, so that files the install generated carry the same times in
+# every build.
 # Files from packages keep their own times, which are all earlier.
 #
 # Freed blocks needn't be trimmed here: scripts/repack-xfs.sh, which runs
@@ -59,6 +60,15 @@ normalize_fs() {
   fi
   case "${name}" in
     root)
+      # useradd and systemd-sysusers date each account's last password
+      # change with the day they ran (scripts/shadow-dates.py).
+      local shadows=()
+      for shadow in "${mnt}/etc/shadow" "${mnt}/etc/shadow-"; do
+        if [[ -f "${shadow}" && ! -L "${shadow}" ]]; then shadows+=("${shadow}"); fi
+      done
+      if [[ ${#shadows[@]} -gt 0 ]]; then
+        python3 "${here}/shadow-dates.py" "${epoch}" "${shadows[@]}"
+      fi
       if [[ -f "${mnt}/etc/lvm/devices/system.devices" ]]; then
         python3 "${here}/lvm-devices-file.py" "${mnt}/etc/lvm/devices/system.devices"
       fi

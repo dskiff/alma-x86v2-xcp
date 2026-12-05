@@ -202,7 +202,9 @@ Fedora Project, builds those packages.
 Building the same commit twice gives the same `.vhd`, byte for byte: the same
 SHA-256, whenever and on whichever runner it's built. Packages come from the
 lockfiles; `scripts/normalize.sh` clamps every timestamp to the newest
-package's build time and removes what the VM wrote while it shut down; and
+package's build time (file times, the RPM database's install times and
+`/etc/shadow`'s password-change days, which `useradd` and `systemd-sysusers`
+set to the day they ran) and removes what the VM wrote while it shut down; and
 `scripts/repack-xfs.sh` rebuilds each filesystem so its files land in the same
 place on the disk every time.
 
