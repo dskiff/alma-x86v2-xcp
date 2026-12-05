@@ -33,9 +33,12 @@ reference; this file is the short version for working in the repo.
   paths differ.
 
 - `release/inputs.toml`'s `images` is the one list of images; the workflows
-  read it (`scripts/release/inputs.py images`). Adding an image: README.md,
-  "adding an image" (`rpm-lock-push.yml`'s literal list first, then the
-  image's files and the list; RPM lock writes its first lockfile).
+  read it (`scripts/release/inputs.py images`; RPM lock push reads the
+  branch's copy). Adding an image is one PR: README.md, "adding an image"
+  (the image's files and the list; RPM lock writes its first lockfile).
+- RPM lock push (`rpm-lock-push.yml`) holds the RPM lock App's key and runs
+  `scripts/build/rpm-lock-run.sh` and `scripts/release/app-token.sh` from
+  main: a change to either is a change to that job, so review it as one.
 
 ## CI and merging
 
@@ -43,7 +46,9 @@ reference; this file is the short version for working in the repo.
   ruff check + format, `scripts/release/inputs.py check`, unit tests in
   `scripts/tests`) and **Reproducible** (`reproducibility.yml`: builds each
   image twice on separate runners, fails on any difference, boot-tests one),
-  plus code scanning results from CodeQL and zizmor (`zizmor.yml`). Each of
+  **Automerge scope** (`automerge-scope.yml`: a Renovate PR that can merge
+  itself may change only lockfiles), plus code scanning results from CodeQL
+  and zizmor (`zizmor.yml`). Each of
   these must run on every PR: one that never reports blocks the merge.
 - The Reproducibility run's summary previews what merging does to each image
   versus main's latest build in the ledger. A build tooling change that

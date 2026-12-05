@@ -138,6 +138,8 @@ globs = [
   "scripts/build/manifest.py",
   "scripts/build/serve-rpms.py",
   "scripts/build/rpm-lock.py",
+  # The RPM lock workflows' reads of a lock run and a branch.
+  "scripts/build/rpm-lock-run.sh",
 ]
 default-class = "tooling"
 

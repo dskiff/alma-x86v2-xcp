@@ -5,6 +5,7 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/actions-lock.yml':
         - 'actions/checkout@v7.0.1'
+    '.github/workflows/automerge-scope.yml': []
     '.github/workflows/ci.yml':
         - 'actions/checkout@v7.0.1'
         - 'hashicorp/setup-packer@v3.4.0'
@@ -29,7 +30,10 @@ workflows:
         - 'actions/download-artifact@v8.0.2'
         - 'actions/upload-artifact@v7.0.2'
         - 'hashicorp/setup-packer@v3.4.0'
-    '.github/workflows/rpm-lock-push.yml': []
+    '.github/workflows/rpm-lock-push.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/download-artifact@v8.0.2'
+        - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/rpm-lock.yml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
