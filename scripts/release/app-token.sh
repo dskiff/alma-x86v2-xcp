@@ -79,7 +79,10 @@ jwt="${header}.${payload}.${signature}"
 # The RPM lock workflows recognise the App's own commits by its bot's name,
 # so a key that's another App's would make every later push stand down.
 if [[ -n "${APP_SLUG:-}" ]]; then
-  slug=$(call "${jwt}" "${api_url}/app" | jq -r .slug)
+  if ! slug=$(call "${jwt}" "${api_url}/app" | jq -er .slug); then
+    echo "::error::Couldn't read the App this key belongs to. A 401 above means the key isn't the App's whose Client ID is ${APP_CLIENT_ID}." >&2
+    exit 1
+  fi
   if [[ "${slug}" != "${APP_SLUG}" ]]; then
     echo "::error::The App's slug is ${slug}, not ${APP_SLUG}: the key and the slug are different Apps'." >&2
     exit 1

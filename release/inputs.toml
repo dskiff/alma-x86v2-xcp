@@ -138,8 +138,6 @@ globs = [
   "scripts/build/manifest.py",
   "scripts/build/serve-rpms.py",
   "scripts/build/rpm-lock.py",
-  # The RPM lock workflows' reads of a lock run and a branch.
-  "scripts/build/rpm-lock-run.sh",
 ]
 default-class = "tooling"
 
@@ -166,8 +164,12 @@ globs = [
   "scripts/release/draft.sh",
   "scripts/release/notes.sh",
   "scripts/release/version.sh",
-  # Mints the release App's token for the release and ledger jobs.
+  # Mints the release App's token for the release and ledger jobs, and the
+  # RPM lock App's for RPM lock push.
   "scripts/release/app-token.sh",
+  # The RPM lock workflows' reads of a lock run and a branch, and RPM lock
+  # push's commit.
+  "scripts/release/rpm-lock-run.sh",
   # With boot-test.sh and stale-fill.py.
   "scripts/repro/**",
   # inputs.py, the release check, the release.json and ledger scripts, and

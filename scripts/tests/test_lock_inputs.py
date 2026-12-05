@@ -2,7 +2,7 @@
 
 - rpm-lock.yml's on.pull_request.paths (GitHub's path filter syntax), which
   must stay literal YAML,
-- the is_input() shell function in scripts/build/rpm-lock-run.sh, which
+- the is_input() shell function in scripts/release/rpm-lock-run.sh, which
   rpm-lock.yml's guard job and rpm-lock-push.yml use.
 
 It also checks that neither workflow keeps a copy of its own.
@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / ".github" / "workflows" / "rpm-lock.yml"
 PUSH = ROOT / ".github" / "workflows" / "rpm-lock-push.yml"
-RUN = ROOT / "scripts" / "build" / "rpm-lock-run.sh"
+RUN = ROOT / "scripts" / "release" / "rpm-lock-run.sh"
 
 GLOB_CHARS = set("*?[]{}!")
 
@@ -123,7 +123,7 @@ class LockInputsTest(unittest.TestCase):
     def test_no_copy_in_the_workflows(self):
         for path in (LOCK, PUSH):
             with self.subTest(path=path.name):
-                self.assertNotIn("is_input()", path.read_text(), "use scripts/build/rpm-lock-run.sh is-input")
+                self.assertNotIn("is_input()", path.read_text(), "use scripts/release/rpm-lock-run.sh is-input")
 
     @unittest.skipUnless(shutil.which("bash"), "needs bash")
     def test_is_input_matches_paths_filter(self):
@@ -136,9 +136,7 @@ class LockInputsTest(unittest.TestCase):
         self.assertIn(False, want)
         got = []
         for s in samples:
-            rc = subprocess.run(
-                ["bash", str(RUN), "is-input", s], env={"GITHUB_REPOSITORY": "o/r", "PATH": "/usr/bin:/bin"}
-            ).returncode
+            rc = subprocess.run(["bash", str(RUN), "is-input", s], env={"PATH": "/usr/bin:/bin"}).returncode
             self.assertIn(rc, (0, 1), f"is-input {s!r} failed")
             got.append(rc == 0)
         diff = [s for s, w, g in zip(samples, want, got, strict=True) if w != g]

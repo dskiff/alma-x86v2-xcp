@@ -21,7 +21,8 @@
       make <dir> a repository of exactly those packages (createrepo_c), which
       the installer then installs from and nothing else. Downloads are cached
       in $RPM_CACHE (default ~/.cache/alma-x86v2-xcp/rpms), by digest.
-      Refuses a stale lockfile (see `sealed`), unless RPM_LOCK_ALLOW_STALE=1.
+      Refuses a stale lockfile (see `sealed`), unless RPM_LOCK_ALLOW_STALE=1,
+      and, like check, one whose repositories aren't rpms/<image>.repos'.
 
   rpm-lock.py sealed <image>...
       Check that each rpms/<image>.lock is exactly what `lock` wrote: its
@@ -33,10 +34,10 @@
       same way.
 
   rpm-lock.py validate <lockfile> <repos>
-      Check a lockfile from somewhere else, before anything uses it: at most
-      2 MiB of printable ASCII lines, sealed, every line a comment or a
-      well-formed repo, comps or rpm line (the grammar read_lock() reads),
-      and its repo lines exactly the repositories in <repos>, in order.
+      Check a lockfile from somewhere else, before anything uses it: what
+      every locked build checks (at most 2 MiB of printable ASCII lines,
+      each a comment or a well-formed repo, comps or rpm line, and its repo
+      lines exactly the repositories in <repos>, in order), and sealed.
       .github/workflows/rpm-lock-push.yml runs it on each lockfile an RPM
       lock run uploaded, against the branch's rpms/<image>.repos, before
       committing it.
@@ -71,13 +72,15 @@ COMMON_NS = {"c": "http://linux.duke.edu/metadata/common"}
 USER_AGENT = "alma-x86v2-xcp-rpm-lock"
 # The last line of a lockfile `lock` wrote: the SHA-256 of every line above.
 SEAL = re.compile(r"# Seal: ([0-9a-f]{64})\n")
-# A lockfile's lines. Strict, since a lockfile is also read from an RPM lock
-# run's artifact (validate): a repository is an https URL, and a path is
-# relative to it, with no . or .. segment, so that neither can point
-# anywhere but into its repository.
+# A lockfile's lines (parse_lock). Strict, since a lockfile may come from
+# anyone who can push to a branch: printable ASCII split at \n only, so that
+# what a diff shows as a comment can't hold a line; a repository is an https
+# URL; a path is relative to it, and parse_lock() refuses an empty, . or ..
+# segment, so that a path can only point into its repository. Which
+# repositories, read_lock() and validate() hold to rpms/<image>.repos.
 NAME = r"[a-z0-9][a-z0-9_-]*"
 URL = r"https://[A-Za-z0-9.-]+(?:/[A-Za-z0-9._~+-]+)*/"
-PATH = r"(?!/)(?!(?:.*/)?\.\.?(?:/|$))[A-Za-z0-9._+~^/-]+"
+PATH = r"[A-Za-z0-9._+~^/-]+"
 SHA256 = r"[0-9a-f]{64}"
 LINES = {
     "repo": re.compile(rf"repo ({NAME}) ({URL}) ([0-9]+)"),
@@ -243,10 +246,13 @@ def lock(image, paths):
 
 
 def is_sealed(data):
-    """Whether a lockfile's bytes end with a seal that matches the rest."""
-    lines = data.splitlines(keepends=True)
-    m = SEAL.fullmatch(lines[-1].decode("ascii", "replace")) if lines else None
-    return bool(m) and hashlib.sha256(b"".join(lines[:-1])).hexdigest() == m[1]
+    """Whether a lockfile's bytes end with a seal that matches the rest. Lines
+    end at \n only, as lock() writes them."""
+    if not data.endswith(b"\n"):
+        return False
+    cut = data.rfind(b"\n", 0, len(data) - 1) + 1
+    m = SEAL.fullmatch(data[cut:].decode("ascii", "replace"))
+    return bool(m) and hashlib.sha256(data[:cut]).hexdigest() == m[1]
 
 
 def seal_state(image):
@@ -285,16 +291,19 @@ def sealed(images):
         sys.exit(1)
 
 
-def parse_lock(text, path):
+def parse_lock(data, path):
     """A lockfile's repo lines [(name, url)], comps lines [[repo, path,
-    sha256]] and rpm lines [[repo, path, sha256]], or die() naming path."""
+    sha256]] and rpm lines [[repo, path, sha256]], from its bytes, or die()
+    naming path."""
+    if not re.fullmatch(rb"[\x20-\x7e\n]*", data) or not data.endswith(b"\n"):
+        die(f"{path}: not lines of printable ASCII")
     repos, comps, rpms = [], [], []
-    for n, line in enumerate(text.splitlines(), 1):
+    for n, line in enumerate(data.decode("ascii").split("\n")[:-1], 1):
         if line.startswith("#"):
             continue
         kind = line.split(" ", 1)[0]
         m = LINES[kind].fullmatch(line) if kind in LINES else None
-        if not m:
+        if not m or (kind != "repo" and any(seg in ("", ".", "..") for seg in m[2].split("/"))):
             die(f"{path}:{n}: not a repo, comps or rpm line: {line[:120]!r}")
         if kind == "repo":
             repos.append((m[1], m[2]))
@@ -313,28 +322,34 @@ def parse_lock(text, path):
     return repos, comps, rpms
 
 
-def read_lock(image):
-    path = os.path.join(ROOT, "rpms", f"{image}.lock")
-    if not os.path.exists(path):
-        die(f"{path} doesn't exist: run an unlocked build (RPM_LOCK=0 ./build.sh {image}) and rpm-lock.py lock")
-    with open(path) as f:
-        repos, comps, rpms = parse_lock(f.read(), path)
-    return dict(repos), comps, rpms
-
-
-def validate(lock_path, repos_path):
+def read_checked(lock_path, repos_path):
+    """parse_lock() of lock_path, whose repo lines must be exactly
+    repos_path's repositories, in order. Whoever wrote or committed a
+    lockfile, a build fetches only from the repositories a person reviewed
+    in rpms/<image>.repos; the lockfile adds only revisions and digests."""
     with open(lock_path, "rb") as f:
         data = f.read(MAX_LOCK + 1)
     if len(data) > MAX_LOCK:
         die(f"{lock_path}: over {MAX_LOCK} bytes")
-    if not re.fullmatch(rb"[\x20-\x7e\n]*", data) or not data.endswith(b"\n"):
-        die(f"{lock_path}: not lines of printable ASCII")
-    if not is_sealed(data):
-        die(f"{lock_path}: its seal doesn't match: not as rpm-lock.py lock wrote it")
-    repos, _, rpms = parse_lock(data.decode("ascii"), lock_path)
+    repos, comps, rpms = parse_lock(data, lock_path)
     listed = read_repos_file(repos_path)
     if repos != listed:
         die(f"{lock_path}: its repo lines {repos} aren't {repos_path}'s {listed}")
+    return data, repos, comps, rpms
+
+
+def read_lock(image):
+    path = os.path.join(ROOT, "rpms", f"{image}.lock")
+    if not os.path.exists(path):
+        die(f"{path} doesn't exist: run an unlocked build (RPM_LOCK=0 ./build.sh {image}) and rpm-lock.py lock")
+    _, repos, comps, rpms = read_checked(path, os.path.join(ROOT, "rpms", f"{image}.repos"))
+    return dict(repos), comps, rpms
+
+
+def validate(lock_path, repos_path):
+    data, repos, _, rpms = read_checked(lock_path, repos_path)
+    if not is_sealed(data):
+        die(f"{lock_path}: its seal doesn't match: not as rpm-lock.py lock wrote it")
     print(f"{lock_path}: {len(repos)} repositories, {len(rpms)} packages")
 
 

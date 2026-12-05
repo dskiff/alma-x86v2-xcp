@@ -13,31 +13,42 @@ name: RPM lock push
 # environment, which only main may use, so a workflow added or changed on a
 # branch can't read it; changing this one takes a reviewed merge to main.
 #
-# What runs here: this file, and the scripts it names, checked out from the
-# commit this file came from (github.workflow_sha), so they're main's too.
-# The branch's tree is never checked out, so there's no working tree for a
-# branch's symlinks to redirect; the branch and the RPM lock run are read
-# only through the API, as data.
+# What runs here: this file, the scripts it names, checked out from the
+# commit this file came from (github.workflow_sha), so they're main's too,
+# and the pinned actions it uses. The branch's tree is never checked out, so
+# there's no working tree for a branch's symlinks to redirect; the branch
+# and the RPM lock run are read only through the API.
 #
-# Two jobs, so that the key never shares a runner with that data's parsing.
-# Anything that runs earlier in a job can take a secret from a later step
-# (same machine, same user), so:
-# - check, with no secrets, downloads each lock-<image> artifact, checks that
-#   it holds exactly <image>.lock, and validates it against the branch's
-#   rpms/<image>.repos (scripts/build/rpm-lock.py validate). It uploads the
-#   lockfiles that pass, and names each one's git blob sha.
-# - push, in the rpm-lock environment, downloads those, checks them against
-#   the blob shas, and plans and pushes with only bash, gh and jq
-#   (scripts/build/rpm-lock-run.sh, scripts/release/app-token.sh). It mints
-#   the App's token only if there's something to push.
+# Two jobs, because anything that runs earlier in a job can take a secret
+# from a later step (same machine, same user):
+# - check, with no secrets, parses what the branch and the lock run made:
+#   it unzips each lock-<image> artifact, checks that it holds exactly
+#   <image>.lock, and validates it against the branch's rpms/<image>.repos
+#   (scripts/build/rpm-lock.py validate). It uploads the lockfiles that pass
+#   as an archive of its own, and names each one's git blob sha.
+# - push, in the rpm-lock environment, parses nothing that a branch or a
+#   lock run produced. actions/download-artifact unpacks the check job's
+#   archive, and the lockfiles are then opaque bytes: hashed against the
+#   check's shas, posted as blobs whose shas must match again. It plans,
+#   and mints the App's token only if there's something to push, with
+#   scripts/release/rpm-lock-run.sh and scripts/release/app-token.sh (bash,
+#   gh, jq, curl, openssl).
+# The one exception: if the check job were ever subverted by what it parses,
+# the archive and the shas would both be its word, and this job would
+# unpack that archive and commit a lockfile nobody validated. Unpacking an
+# archive made by main's own job, with GitHub's pinned action, is accepted
+# here on purpose; what bounds the damage is that every locked build holds a
+# lockfile's repositories to rpms/<image>.repos (rpm-lock.py read_lock), and
+# that a PR that merges itself can't change those (automerge-scope.yml).
+#
 # The commit is made through the Git Data API, so GitHub signs it as the
 # App's bot; that is how the plan tells this workflow's earlier commits from
 # anyone else's.
 #
-# The images are the branch's release/inputs.toml's, so a PR that adds an
-# image gets its first lockfile like any other. A branch can only choose
-# names (plain [a-z0-9]+), and each name's lockfile must match that branch's
-# rpms/<image>.repos.
+# The images are those the lock run uploaded a lock-<image> for, so a PR
+# that adds an image gets its first lockfile like any other. A branch can
+# only choose names that match release/inputs.toml's rule (alma<N>), and
+# each name's lockfile must match that branch's rpms/<image>.repos.
 #
 # Setting up the App and the environment: see "package sources" in README.md.
 
@@ -89,49 +100,33 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             scripts/build/rpm-lock.py
-            scripts/build/rpm-lock-run.sh
+            scripts/release/rpm-lock-run.sh
 
       - name: Download and check the lockfiles
         id: locks
         run: |
-          repo="repos/${GITHUB_REPOSITORY}"
           umask 077
           locks="${RUNNER_TEMP}/locks" data="$(mktemp -d)"
           mkdir "${locks}"
-          gh api "${repo}/contents/release/inputs.toml?ref=${START_SHA}" \
-            --jq 'if .type == "file" then .content else error("not a file") end' | base64 -d >"${data}/inputs.toml"
-          # The branch's images: plain names only, since each becomes part
-          # of an artifact name, an API path and a path in the commit.
-          images="$(python3 -I - "${data}/inputs.toml" <<'PY'
-          import re, sys, tomllib
-          with open(sys.argv[1], "rb") as f:
-              images = tomllib.load(f).get("images")
-          if (
-              not isinstance(images, list)
-              or not 0 < len(images) <= 20
-              or len(set(images)) != len(images)
-              or not all(isinstance(i, str) and re.fullmatch(r"[a-z0-9]+", i) for i in images)
-          ):
-              sys.exit(f"::error::release/inputs.toml's images isn't a list of plain names: {images!r:.200}")
-          print(" ".join(images))
-          PY
-          )"
+          # Into a variable first, so that a failed call fails the step.
+          images="$(scripts/release/rpm-lock-run.sh images "${LOCK_RUN_ID}" | sort -u)"
           found=()
-          for image in ${images}; do
+          while read -r image; do
+            [[ -n "${image}" ]] || continue
             rc=0
-            scripts/build/rpm-lock-run.sh fetch "${LOCK_RUN_ID}" "${image}" "${data}/${image}.lock" || rc=$?
+            scripts/release/rpm-lock-run.sh fetch "${LOCK_RUN_ID}" "${image}" "${data}/${image}.lock" || rc=$?
             if [[ ${rc} -eq 10 ]]; then
               continue
             fi
             [[ ${rc} -eq 0 ]] || exit "${rc}"
             # The lockfile must name exactly the repositories in the commit's
             # rpms/<image>.repos, which a reviewer sees in the PR's diff.
-            gh api "${repo}/contents/rpms/${image}.repos?ref=${START_SHA}" \
+            gh api "repos/${GITHUB_REPOSITORY}/contents/rpms/${image}.repos?ref=${START_SHA}" \
               --jq 'if .type == "file" then .content else error("not a file") end' | base64 -d >"${data}/${image}.repos"
             python3 -I scripts/build/rpm-lock.py validate "${data}/${image}.lock" "${data}/${image}.repos"
             mv "${data}/${image}.lock" "${locks}/${image}.lock"
             found+=("${image}=$(git hash-object --no-filters "${locks}/${image}.lock")")
-          done
+          done <<<"${images}"
           echo "Lockfiles: ${found[*]:-none}"
           echo "locks=${found[*]}" >> "$GITHUB_OUTPUT"
 
@@ -184,7 +179,7 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            scripts/build/rpm-lock-run.sh
+            scripts/release/rpm-lock-run.sh
             scripts/release/app-token.sh
 
       - name: Download the checked lockfiles
@@ -193,22 +188,22 @@ jobs:
           name: rpm-lock-push
           path: ${{ runner.temp }}/locks
 
-      # Exactly the files the check job named, byte for byte.
+      # The files the check job named, byte for byte. Only those are read
+      # later; the test for other files is a tripwire, not a guard.
       - name: Match them to the check
         run: |
           read -ra pairs <<<"${LOCKS_FOUND}"
-          want=() have=()
+          want=()
           for pair in "${pairs[@]}"; do
-            image="${pair%%=*}" blob="${pair#*=}"
-            if [[ ! "${image}" =~ ^[a-z0-9]+$ || ! "${blob}" =~ ^[0-9a-f]{40}$ ]]; then
+            if [[ ! "${pair}" =~ ^(alma[0-9]+)=([0-9a-f]{40})$ ]]; then
               echo "::error::Not <image>=<blob sha>: ${pair@Q}"
               exit 1
             fi
-            if [[ "$(git hash-object --no-filters "${RUNNER_TEMP}/locks/${image}.lock")" != "${blob}" ]]; then
-              echo "::error::${image}.lock isn't the file the check job checked"
+            if [[ "$(git hash-object --no-filters "${RUNNER_TEMP}/locks/${BASH_REMATCH[1]}.lock")" != "${BASH_REMATCH[2]}" ]]; then
+              echo "::error::${BASH_REMATCH[1]}.lock isn't the file the check job checked"
               exit 1
             fi
-            want+=("${image}.lock")
+            want+=("${BASH_REMATCH[1]}.lock")
           done
           mapfile -t have < <(ls -A "${RUNNER_TEMP}/locks")
           if [[ "$(printf '%s\n' "${want[@]}" | sort)" != "$(printf '%s\n' "${have[@]}" | sort)" ]]; then
@@ -222,7 +217,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           read -ra pairs <<<"${LOCKS_FOUND}"
-          plan="$(scripts/build/rpm-lock-run.sh plan "${BRANCH}" "${START_SHA}" "${LOCK_RUN_ID}" "${pairs[@]}")"
+          plan="$(scripts/release/rpm-lock-run.sh plan "${BRANCH}" "${START_SHA}" "${LOCK_RUN_ID}" "${pairs[@]}")"
           echo "${plan}"
           echo "action=${plan%% *}" >> "$GITHUB_OUTPUT"
 
@@ -241,47 +236,16 @@ jobs:
           fi
           scripts/release/app-token.sh
 
-      # Blobs, a tree on the head's, a commit, then a fast-forward-only ref
-      # update: if the branch moved on meanwhile, the update fails, and the
-      # next try plans again from the new head. (Fast-forward only isn't
-      # compare-and-swap: a branch rewound to an ancestor of the planned head
-      # in those seconds would get the rewound commits back. Only someone who
-      # can push to the branch can do that, and the REST API has no
-      # compare-and-swap.)
+      # See rpm-lock-run.sh push: it plans again before each try, and checks
+      # that each blob GitHub made is the checked one.
       - name: Commit and push
         if: steps.plan.outputs.action == 'push'
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
         run: |
           read -ra pairs <<<"${LOCKS_FOUND}"
-          repo="repos/${GITHUB_REPOSITORY}"
-          for attempt in 1 2 3 4; do
-            plan="$(scripts/build/rpm-lock-run.sh plan "${BRANCH}" "${START_SHA}" "${LOCK_RUN_ID}" "${pairs[@]}")"
-            read -r action head <<<"${plan}"
-            if [[ "${action}" != push ]]; then
-              echo "${action}"
-              exit 0
-            fi
-            base_tree="$(gh api "${repo}/git/commits/${head}" --jq .tree.sha)"
-            entries='[]'
-            for pair in "${pairs[@]}"; do
-              image="${pair%%=*}"
-              blob="$(jq -n --rawfile c "${RUNNER_TEMP}/locks/${image}.lock" '{content: $c, encoding: "utf-8"}' \
-                | gh api -X POST "${repo}/git/blobs" --input - --jq .sha)"
-              entries="$(jq -c --arg path "rpms/${image}.lock" --arg sha "${blob}" '. + [{path: $path, mode: "100644", type: "blob", sha: $sha}]' <<<"${entries}")"
-            done
-            tree="$(jq -n --arg base "${base_tree}" --argjson tree "${entries}" '{base_tree: $base, tree: $tree}' \
-              | gh api -X POST "${repo}/git/trees" --input - --jq .sha)"
-            message="$(printf 'Update the RPM lockfiles\n\nWritten by the RPM lock workflow: %s\n\nRPM-Lock-Run: %s\n' "${LOCK_RUN_URL}" "${LOCK_RUN_ID}")"
-            commit="$(jq -n --arg m "${message}" --arg tree "${tree}" --arg parent "${head}" '{message: $m, tree: $tree, parents: [$parent]}' \
-              | gh api -X POST "${repo}/git/commits" --input - --jq .sha)"
-            if gh api -X PATCH "${repo}/git/refs/heads/${BRANCH}" -f sha="${commit}" -F force=false --silent; then
-              echo "Pushed ${commit} to ${BRANCH}"
-              exit 0
-            fi
-            sleep $((attempt * 5))
-          done
-          exit 1
+          scripts/release/rpm-lock-run.sh push "${BRANCH}" "${START_SHA}" "${LOCK_RUN_ID}" "${LOCK_RUN_URL}" \
+            "${RUNNER_TEMP}/locks" "${pairs[@]}"
 
       - name: Revoke the App's token
         if: always() && steps.token.outputs.token != ''

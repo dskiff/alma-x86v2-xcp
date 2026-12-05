@@ -36,7 +36,7 @@ def checked_files() -> list[Path]:
     files = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
     files += sorted((ROOT / ".github" / "actions" / "setup-build").iterdir())
     files += [ROOT / "build.sh", ROOT / "common.pkr.hcl", ROOT / "scripts" / "repro" / "ci-build.sh"]
-    files += [ROOT / "scripts" / "build" / "rpm-lock-run.sh"]
+    files += [ROOT / "scripts" / "release" / "rpm-lock-run.sh"]
     return [f for f in files if f.is_file()]
 
 

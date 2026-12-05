@@ -117,12 +117,14 @@ the branch from main (dropping the lock commit), and RPM lock relocks it. The
 workflow also runs on a PR that changes what a build installs (the templates,
 the kickstarts or the CIS scan), so a new package lands in the lockfile with
 the change that needs it. That list of inputs is written twice (the
-workflow's path filter, and `scripts/build/rpm-lock-run.sh is-input`, which
+workflow's path filter, and `scripts/release/rpm-lock-run.sh is-input`, which
 its guard job and the push workflow below use), and
 `scripts/tests/test_lock_inputs.py` fails if the two differ. Every locked
 build checks that it installed exactly its lockfile's packages, whatever
 installed them (`scripts/build/rpm-lock.py check` on both lists, run by
-`scripts/build/finalize.sh`).
+`scripts/build/finalize.sh`), and fetches only from the repositories in
+`rpms/<image>.repos`: a lockfile whose repo lines name anything else fails
+the build, whoever committed it.
 
 The lockfile commit is made by a second workflow,
 `.github/workflows/rpm-lock-push.yml`, as a GitHub App rather than with the
@@ -135,24 +137,33 @@ checks. The push workflow runs on `workflow_run`, so always as it is on
 so a workflow added or changed on a branch can't read it. The scripts it runs
 are checked out from the same commit of `main` (`github.workflow_sha`), never
 the branch; it reads the branch and the lockfiles only through the API. It
-has two jobs, so that the key never shares a runner with the branch's data:
-the first, with no secrets, takes the image list from the branch's
-`release/inputs.toml` (plain names only), and checks each lockfile's format
-and seal and that its repositories are the branch's `rpms/<image>.repos`
-(`scripts/build/rpm-lock.py validate`); the second, in the environment,
-takes those exact files, mints the App's token only if there's something to
-push, and commits through the API, so GitHub signs the commit as the App's
-bot. A lock commit, like any push, dismisses the PR's approvals.
+has two jobs, so that the job with the key parses nothing that a branch or a
+lock run produced. The first, with no secrets, takes the images the lock run
+uploaded a lockfile for (names that match `release/inputs.toml`'s rule,
+`alma<N>`), unzips each, and checks its format and seal and that its
+repositories are the branch's `rpms/<image>.repos`
+(`scripts/build/rpm-lock.py validate`). The second, in the environment,
+unpacks the first job's archive with GitHub's pinned download action,
+handles the lockfiles as opaque bytes checked against the first job's
+hashes, mints the App's token only if there's something to push, and
+commits through the API (`scripts/release/rpm-lock-run.sh push`), so GitHub
+signs the commit as the App's bot. If the first job were ever subverted by
+what it parses, the second would commit a lockfile nobody validated; what
+bounds that is the repositories check every locked build makes (above). A
+lock commit, like any push, dismisses the PR's approvals. On the lock
+commit, RPM lock skips its builds only if the head's lockfiles are byte for
+byte the named lock run's, for the same inputs; a lock that covered only
+some images builds again, so the failed image shows on the PR.
 
 Renovate's RPM PRs merge themselves and the App may update Renovate's
 branches, so the **Automerge scope** check (`automerge-scope.yml`, required
 on `main`) fails a Renovate PR that can merge itself, or that touches a
 lockfile, if it changes anything but `rpms/<image>.lock`. It's inline in the
-workflow because the App can't change a workflow file. Without it, whatever
-the App pushed there, or anyone holding its token, would merge unreviewed. On the lock commit, RPM
-lock skips its builds only if the head's lockfiles are byte for byte the
-named lock run's, for the same inputs; a lock that covered only some images
-builds again, so the failed image shows on the PR.
+workflow because the App can't change a workflow file. What it leaves open:
+a lockfile still merges unreviewed, which can choose packages by digest but
+only from the repositories in `rpms/<image>.repos`, which such a PR can't
+change; and it reads only Renovate's branches (see what this doesn't
+protect, under reproducible builds).
 
 Each lockfile ends with a seal: the SHA-256 of the rest of the file, written
 by `scripts/build/rpm-lock.py lock`. Renovate's bump changes only the repository
@@ -192,7 +203,7 @@ missing environment creates it, unrestricted):
    Never grant it **Workflows**: without it, its token can't put a workflow
    file on any ref. Install it on this repository only. Add it to no
    ruleset's bypass list but the `renovate/*` one (step 1). That bypass is
-   why the next step's check is required.
+   why step 6's check is required.
 4. Generate a private key for it. In the `rpm-lock` environment, add the
    PEM as the secret `RPM_LOCK_APP_PRIVATE_KEY` and the App's Client ID as
    the variable `RPM_LOCK_APP_CLIENT_ID`, and the App's slug (the last part
@@ -418,8 +429,17 @@ What this doesn't protect:
   RPM lock push and the RPM lock App's key.
 - Which branch the RPM lock App pushes to. Anyone with write access can run
   RPM lock on any branch, Renovate's included, and RPM lock push then
-  commits that run's lockfiles there. What it commits is still only the
-  lockfiles that branch's own RPM lock workflow wrote.
+  commits that run's lockfiles there: the lockfiles of a run of the workflow
+  at `.github/workflows/rpm-lock.yml` with that head branch, which for a PR
+  is the base's copy of the file wherever the head doesn't change it. They
+  still pass `validate`, and every build holds them to the branch's
+  `rpms/<image>.repos`.
+- Other people's PR branches. The RPM lock App's token can write any branch
+  no ruleset covers, and RPM lock push commits to PR branches as a matter of
+  course; `main` needs no approval, so a PR with auto-merge on merges
+  whatever lands on it after its author last looked. Automerge scope reads
+  only Renovate's branches, so a green Automerge scope on a person's PR says
+  nothing about this.
 - `pre/` tags. Any branch can create them, and no one can delete them; junk
   ones only use up pre-release numbers.
 

@@ -118,6 +118,22 @@ class SealTest(unittest.TestCase):
             rpm_lock.fetch("img", str(self.root / "out"))
         self.assertFalse((self.root / "out").exists())
 
+    def test_builds_refuse_other_repositories(self):
+        """Whoever committed the lockfile, a build fetches only from rpms/<image>.repos."""
+        text = self.lockfile.read_text()
+        other = text.replace("https://example.org/9/BaseOS/", "https://mirror.example.net/9/BaseOS/")
+        self.lockfile.write_text(reseal(other.rsplit("# Seal: ", 1)[0]))
+        self.assertEqual(rpm_lock.seal_state("img"), "fresh")
+        for call in (
+            lambda: rpm_lock.read_lock("img"),
+            lambda: rpm_lock.check_installed("img", [str(self.packages)]),
+            lambda: rpm_lock.fetch("img", str(self.root / "out")),
+        ):
+            with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                call()
+            self.assertIn("aren't", err.getvalue())
+        self.assertFalse((self.root / "out").exists())
+
     def test_fetch_refuses_a_stale_lockfile(self):
         text = self.lockfile.read_text()
         self.lockfile.write_text(text.replace("/9/BaseOS/ 100\n", "/9/BaseOS/ 101\n"))
@@ -191,10 +207,29 @@ class ValidateTest(unittest.TestCase):
         self.assertRejects(reseal(dropped), "no repo line for epel")
 
     def test_rejects_paths_out_of_the_repository(self):
-        for path in ("../x.rpm", "Packages/../../x.rpm", "/etc/x.rpm", "./x.rpm", "Packages/x y.rpm"):
-            with self.subTest(path=path):
+        for path in ("../x.rpm", "Packages/../../x.rpm", "/etc/x.rpm", "./x.rpm", "Packages/x y.rpm", "a//x.rpm"):
+            with self.subTest(rpm=path):
                 bad = self.BODY.replace("Packages/bash-5.1-1.x86_64.rpm", path)
                 self.assertRejects(reseal(bad), "not a repo, comps or rpm line")
+        for path in ("..", ".", "repodata/..", "repodata/.", "a/b/..", "a//b", "repodata/", "../c.xml"):
+            with self.subTest(comps=path):
+                bad = self.BODY.replace("repodata/c.xml.gz", path)
+                self.assertRejects(reseal(bad), "not a repo, comps or rpm line")
+
+    def test_lines_end_at_newline_only(self):
+        """A separator other than \\n can't hide a line inside a comment."""
+        hidden = f"rpm baseos Packages/hidden-1-1.x86_64.rpm {'d' * 64} 11"
+        for sep in ("\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\r", "\x85", "\u2028", "\u2029"):
+            with self.subTest(sep=repr(sep)):
+                data = (self.BODY + f"# a comment{sep}{hidden}\n").encode("utf-8")
+                self.assertRejects(data, "printable ASCII")
+
+    def test_seal_ends_at_newline_only(self):
+        body = self.BODY.encode()
+        seal = f"# Seal: {hashlib.sha256(body).hexdigest()}\n".encode()
+        self.assertTrue(rpm_lock.is_sealed(body + seal))
+        self.assertFalse(rpm_lock.is_sealed(body + b"garbage\r" + seal))
+        self.assertFalse(rpm_lock.is_sealed(body + seal.rstrip(b"\n")))
 
     def test_rejects_malformed_lines(self):
         for old, new in (
