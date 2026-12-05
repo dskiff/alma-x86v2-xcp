@@ -6,7 +6,7 @@ reference; this file is the short version for working in the repo.
 
 ## Build
 
-- `./build.sh [alma9|alma10]` runs Packer with QEMU (`alma*.pkr.hcl`,
+- `./build.sh [<image>]` (`alma9`, `alma10`) runs Packer with QEMU (`alma*.pkr.hcl`,
   `common.pkr.hcl`, kickstarts in `http/`). Set `PKR_VAR_accelerator=kvm` on
   an x86 Linux host. Output goes to `output/alma_<major>_<commit>_<time>/`.
 - Run it inside `devbox shell` (or direnv): Packer, QEMU, xfsprogs and LVM are
@@ -31,6 +31,11 @@ reference; this file is the short version for working in the repo.
 - Compare `.vhd` and `.content-digest`, not the `.vhd.zst` or the evidence
   tarball. `scripts/build/image-digest.sh` and `scripts/repro/compare.py` say which
   paths differ.
+
+- `release/inputs.toml`'s `images` is the one list of images; the workflows
+  read it (`scripts/release/inputs.py images`). Adding an image: README.md,
+  "adding an image" (`rpm-lock-push.yml`'s literal list first, then the
+  image's files and the list; RPM lock writes its first lockfile).
 
 ## CI and merging
 

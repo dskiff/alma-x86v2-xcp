@@ -28,7 +28,9 @@
       last line, the seal, is the SHA-256 of the rest of the file. Exits 1
       when a lockfile is stale: edited since, as when Renovate bumps a
       repository's revision (the rpm lines are still the old resolution, and
-      RPM lock will rewrite the file), or with no seal at all.
+      RPM lock will rewrite the file), or with no seal at all. A missing
+      lockfile (a new image's, before RPM lock writes its first) fails the
+      same way.
 
 A locked build installs the same packages whatever the upstream repositories
 hold by then. Renovate notices when a repository's metadata changes (the
@@ -213,8 +215,11 @@ def lock(image, paths):
 
 def seal_state(image):
     """'fresh' when rpms/<image>.lock is as `lock` wrote it, 'stale' when it
-    has been edited since or has no seal."""
-    with open(os.path.join(ROOT, "rpms", f"{image}.lock"), "rb") as f:
+    has been edited since or has no seal, 'missing' when there's none yet."""
+    path = os.path.join(ROOT, "rpms", f"{image}.lock")
+    if not os.path.exists(path):
+        return "missing"
+    with open(path, "rb") as f:
         lines = f.readlines()
     m = SEAL.fullmatch(lines[-1].decode("ascii", "replace")) if lines else None
     if m and hashlib.sha256(b"".join(lines[:-1])).hexdigest() == m[1]:
@@ -231,6 +236,13 @@ def sealed(images):
             print(f"{path}: sealed, as rpm-lock.py lock wrote it")
             continue
         ok = False
+        if state == "missing":
+            print(
+                f"rpm-lock: {path} doesn't exist yet, as for a new image. The RPM lock workflow writes "
+                "it on this branch (locally: RPM_LOCK=0 ./build.sh, then rpm-lock.py lock).",
+                file=sys.stderr,
+            )
+            continue
         print(
             f"rpm-lock: {path} is stale: it changed after rpm-lock.py lock wrote it, as when Renovate "
             "bumps a repository's revision. The RPM lock workflow rewrites it on this branch "

@@ -55,6 +55,7 @@ jobs:
     outputs:
       build: ${{ steps.changes.outputs.build }}
       stale: ${{ steps.sealed.outputs.stale }}
+      images: ${{ steps.images.outputs.images }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -62,6 +63,15 @@ jobs:
           persist-credentials: false
           # Both sides of the PR, for the diff.
           fetch-depth: 0
+
+      # release/inputs.toml's images, the one list of them: the build and
+      # compare matrices, and the lockfiles to check below.
+      - name: List the images
+        id: images
+        run: |
+          images="$(python3 scripts/release/inputs.py images --json)"
+          echo "Images: ${images}"
+          echo "images=${images}" >> "$GITHUB_OUTPUT"
 
       # Whether the PR changes anything that goes into an image, by the class
       # table in release/inputs.toml (scripts/release/inputs.py): any class
@@ -90,21 +100,21 @@ jobs:
           fi
           echo "build=${build}" >> "$GITHUB_OUTPUT"
 
-      # Whether every lockfile is as rpm-lock.py lock wrote it. A stale one
-      # means RPM lock is about to replace this head: no builds, and the
-      # Reproducible job fails. Checked on every run, whatever changed.
+      # Whether every image's lockfile is as rpm-lock.py lock wrote it. A
+      # stale one means RPM lock is about to replace this head: no builds,
+      # and the Reproducible job fails. A missing one (a new image's) is the
+      # same: RPM lock writes it. Checked on every run, whatever changed.
       - name: Are the lockfiles sealed?
         id: sealed
+        env:
+          IMAGES: ${{ steps.images.outputs.images }}
         run: |
-          images=()
-          for lock in rpms/*.lock; do
-            images+=("$(basename "${lock}" .lock)")
-          done
+          readarray -t images < <(jq -r '.[]' <<<"${IMAGES}")
           if python3 scripts/build/rpm-lock.py sealed "${images[@]}"; then
             echo "stale=false" >> "$GITHUB_OUTPUT"
           else
             echo "stale=true" >> "$GITHUB_OUTPUT"
-            echo "A lockfile is stale; RPM lock rewrites it on this branch and the builds run on its commit." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "A lockfile is stale or missing; RPM lock writes it on this branch and the builds run on its commit." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
   build:
@@ -118,7 +128,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [alma9, alma10]
+        image: ${{ fromJSON(needs.changes.outputs.images) }}
         # Two builds of each image, each on its own runner, at the same time.
         build: [a, b]
     env:
@@ -175,7 +185,7 @@ jobs:
 
   compare:
     name: Compare (${{ matrix.image }})
-    needs: build
+    needs: [changes, build]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -183,7 +193,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [alma9, alma10]
+        image: ${{ fromJSON(needs.changes.outputs.images) }}
     env:
       IMAGE: ${{ matrix.image }}
     steps:
@@ -297,7 +307,7 @@ jobs:
           fi
           exit "${status}"
 
-  # The one check to require. It passes when both images' builds matched and
+  # The one check to require. It passes when every image's two builds matched and
   # the preview passed, or when the PR changes nothing that goes into an
   # image, and fails otherwise, including when a lockfile is stale, or a
   # build or the change check itself failed or was cancelled.
@@ -324,7 +334,7 @@ jobs:
             exit 1
           fi
           if [[ "${STALE}" != false ]]; then
-            echo "::error::A lockfile is stale (the Changes job says which), so nothing was built. The RPM lock workflow rewrites it and pushes a lock commit, and this check runs in full on that; if no lock commit comes, RPM lock's run on this head says why"
+            echo "::error::A lockfile is stale or missing (the Changes job says which), so nothing was built. The RPM lock workflow rewrites it and pushes a lock commit, and this check runs in full on that; if no lock commit comes, RPM lock's run on this head says why"
             exit 1
           fi
           if [[ "${BUILD_NEEDED}" == false ]]; then
@@ -332,7 +342,7 @@ jobs:
             exit 0
           fi
           if [[ "${BUILD}" == success && "${COMPARE}" == success && "${PREVIEW}" == success ]]; then
-            echo "Both images reproduce."
+            echo "Every image reproduces."
             exit 0
           fi
           if [[ "${PREVIEW}" == failure ]]; then

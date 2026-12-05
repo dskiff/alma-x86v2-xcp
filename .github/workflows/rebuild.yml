@@ -19,7 +19,9 @@ name: Rebuild release
 # scripts/repro/compare.py can say which paths differ when the bytes do.
 #
 # The release is built from its tag, but the comparison scripts come from
-# this workflow's commit.
+# this workflow's commit. The images rebuilt are the release's own, from its
+# assets: an image added since (in release/inputs.toml) isn't in it yet, and
+# one removed since still is.
 #
 # Only v0.20261204.1 and later are supported: it's the first release built
 # with sealed RPM lockfiles and today's build tooling, and the setup-build
@@ -75,6 +77,8 @@ jobs:
       # What the assets and the build evidence are named by: the tag, less
       # the pre/ a pre-release's tag starts with.
       version: ${{ steps.release.outputs.version }}
+      # The images the release published, as a JSON array.
+      images: ${{ steps.release.outputs.images }}
     steps:
       # This workflow's commit, for scripts/release/version.sh (the tag scheme).
       - name: Checkout
@@ -104,9 +108,19 @@ jobs:
             exit 1
           fi
           gh release view "${TAG}" --json isDraft --jq 'if .isDraft then error("draft") else empty end'
-          echo "Rebuilding ${TAG}" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#pre/}" >> "$GITHUB_OUTPUT"
+          # Each image's .SHA256SUMS: <image>-<AlmaLinux version>-<version>.
+          images="$(gh release view "${TAG}" --json assets | jq -c --arg v "${TAG#pre/}" \
+            '[.assets[].name | capture("^(?<image>alma[0-9]+)-[0-9]+\\.[0-9]+-(?<v>.+)\\.SHA256SUMS$") | select(.v == $v) | .image] | unique')"
+          if [[ "$(jq length <<<"${images}")" -eq 0 ]]; then
+            echo "::error::${TAG} has no <image>-*.SHA256SUMS assets"
+            exit 1
+          fi
+          echo "Rebuilding ${TAG}: $(jq -r 'join(", ")' <<<"${images}")" | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "tag=${TAG}"
+            echo "version=${TAG#pre/}"
+            echo "images=${images}"
+          } >> "$GITHUB_OUTPUT"
 
   rebuild:
     # scripts/release/check.py's failures parses this name (job_kind).
@@ -119,7 +133,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [alma9, alma10]
+        image: ${{ fromJSON(needs.release.outputs.images) }}
     env:
       IMAGE: ${{ matrix.image }}
       TAG: ${{ needs.release.outputs.tag }}

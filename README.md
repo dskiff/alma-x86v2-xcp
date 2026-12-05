@@ -14,7 +14,7 @@ This repo is licensed under MIT, though, and the resulting image is licensed und
 ## build
 
 ```bash
-# Build a specific image
+# Build a specific image (any <image>.pkr.hcl here; see adding an image)
 ./build.sh alma9
 ./build.sh alma10
 
@@ -203,6 +203,54 @@ and lockfile), so a tag that hasn't been built for a week may not be cached.
 Fedora's EPEL 10 is built for x86_64_v3, so `alma10` uses AlmaLinux's v2 rebuild
 instead. That is a different publisher from Fedora EPEL: AlmaLinux, not the
 Fedora Project, builds those packages.
+
+## adding an image
+
+Each image is named `alma<major version>` (such as `alma11`): the build
+directory, the release assets and the ledger take the major version from the
+name, and so does CI's kickstart check (`almaN` is checked as RHEL N).
+`release/inputs.toml`'s `images` is the one list of images. The workflows'
+matrices read it (`scripts/release/inputs.py images`), `build.sh` and
+`common.pkr.hcl` find the images by their files, and CI checks the two agree
+(`inputs.py check`, and `scripts/tests/test_image_list.py` for the one list
+that has to stay literal, below). Adding one takes two PRs:
+
+1. **Name it in RPM lock push.** Add the image to `IMAGES` in
+   `.github/workflows/rpm-lock-push.yml`, on its own, and merge that first.
+   That workflow runs as it is on `main` (see [package sources](#package-sources)),
+   and it only commits the lockfiles of the images it names, so the image's
+   first lockfile can only be pushed to the next PR once `main` has it. The
+   list may name more images than `release/inputs.toml`, so this PR passes
+   CI on its own.
+2. **Add the image**, in one PR:
+   - `<image>.pkr.hcl`, copied from the nearest one: the `source` and
+     `build` names, `iso_url` and `iso_checksum`, `output_directory`
+     (`output/alma_<major>_...`), the SCAP datastream and the paths that name
+     the image.
+   - `http/<image>.ks.pkrtpl`, its kickstart.
+   - `rpms/<image>.repos`, its package repositories. Not a lockfile: RPM lock
+     writes the first one.
+   - The image in `release/inputs.toml`'s `images`. The class table's
+     `{image}` entries then cover its files.
+   - For a new major release, its signing key in `keys/` and its fingerprint
+     in `verify-iso.sh`, and a row in the table under package sources.
+
+   On that PR, Reproducible fails at once: the image has no lockfile, which
+   counts as stale. RPM lock builds it from the floating repositories (the
+   build setup skips the RPM cache, which has nothing for it) and RPM lock
+   push commits `rpms/<image>.lock`, and Reproducible then runs in full on
+   that commit. Its preview can't compare the new image with anything (main's
+   ledger has no build of it) and says so.
+
+   To make the lockfile by hand instead: `RPM_LOCK=0 ./build.sh <image>`,
+   then `python3 scripts/build/rpm-lock.py lock <image>` with the build's
+   `build-evidence/packages.txt` and `build-only-packages.txt`.
+
+Once it merges, the Release check builds the new image with the others. The
+latest release doesn't have it, so it's new: that releases (every release
+carries every image), with "`<image>` is new" among the reasons, and its
+package changes say it's new in this release. Until then the daily rebuild of
+the latest release rebuilds only the images that release has.
 
 ## reproducible builds
 

@@ -77,6 +77,7 @@ jobs:
       date: ${{ steps.plan.outputs.date }}
       base: ${{ steps.plan.outputs.base }}
       reasons: ${{ steps.plan.outputs.reasons }}
+      images: ${{ steps.images.outputs.images }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -84,6 +85,15 @@ jobs:
           persist-credentials: false
           # With tags: the plan reads the latest release's templates.
           fetch-depth: 0
+
+      # release/inputs.toml's images, the one list of them: every one is
+      # built and published, including one the latest release doesn't have.
+      - name: List the images
+        id: images
+        run: |
+          images="$(python3 scripts/release/inputs.py images --json)"
+          echo "Images: ${images}"
+          echo "images=${images}" >> "$GITHUB_OUTPUT"
 
       # Published releases only, with when each was published: a failed
       # attempt's tag or draft doesn't count as a release.
@@ -212,7 +222,7 @@ jobs:
   # otherwise, so each states the jobs it needs to have succeeded.
   images:
     name: Image (${{ matrix.image }})
-    needs: [draft, pre-draft]
+    needs: [plan, draft, pre-draft]
     if: ${{ !cancelled() && (needs.draft.result == 'success' || needs.pre-draft.result == 'success') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 40
@@ -223,7 +233,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [alma9, alma10]
+        image: ${{ fromJSON(needs.plan.outputs.images) }}
     env:
       IMAGE: ${{ matrix.image }}
       TAG: ${{ needs.draft.outputs.tag || needs.pre-draft.outputs.tag }}

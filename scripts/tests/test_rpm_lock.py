@@ -93,6 +93,14 @@ class SealTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("rpms/img.lock is stale", err)
 
+    def test_missing_lockfile_fails_like_a_stale_one(self):
+        # A new image, before RPM lock writes its first lockfile.
+        self.lockfile.unlink()
+        self.assertEqual(rpm_lock.seal_state("img"), "missing")
+        status, err = self.sealed()
+        self.assertEqual(status, 1)
+        self.assertIn("rpms/img.lock doesn't exist yet", err)
+
     def test_line_after_the_seal_is_stale(self):
         with self.lockfile.open("a") as f:
             f.write("rpm baseos Packages/x.rpm " + "c" * 64 + " 1\n")

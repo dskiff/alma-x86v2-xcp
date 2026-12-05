@@ -62,14 +62,32 @@ jobs:
       contents: read # read the head commit and its lockfiles
     outputs:
       lock: ${{ steps.guard.outputs.lock }}
+      images: ${{ steps.images.outputs.images }}
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       HEAD_REF: ${{ github.head_ref }}
       EVENT: ${{ github.event_name }}
-      # The lock job's matrix images: keep in sync.
-      IMAGES: alma9 alma10
       GH_TOKEN: ${{ github.token }}
     steps:
+      # The head's release/inputs.toml, for its image list: no step here
+      # runs anything else from it.
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      # release/inputs.toml's images, the one list of them: the lock job's
+      # matrix, and the lockfiles a lock commit must hold. A new image's
+      # first lock is the same as any other's. (rpm-lock-push.yml keeps a
+      # literal list, which scripts/tests/test_image_list.py checks.)
+      - name: List the images
+        id: images
+        run: |
+          images="$(python3 scripts/release/inputs.py images --json)"
+          echo "Images: ${images}"
+          echo "images=${images}" >> "$GITHUB_OUTPUT"
+
       # The builds are skipped only when the head checks out as a lock
       # commit by content, not by who made it: it has one parent and changes
       # only rpms/*.lock; its RPM-Lock-Run trailer names a run of this
@@ -80,6 +98,8 @@ jobs:
       # builds. A manual run always builds.
       - name: Is the head a lock commit?
         id: guard
+        env:
+          IMAGES: ${{ steps.images.outputs.images }}
         run: |
           # This workflow's on.pull_request.paths, and rpm-lock-push.yml's
           # is_input(): scripts/tests/test_lock_inputs.py checks they agree.
@@ -119,7 +139,7 @@ jobs:
               done
             fi
             zip="$(mktemp)"
-            for image in ${IMAGES}; do
+            for image in $(jq -r '.[]' <<<"${IMAGES}"); do
               ids="$(gh api "${repo}/actions/runs/${run_id}/artifacts?name=lock-${image}" --jq '[.artifacts[] | select(.expired | not) | .id] | join(" ")')" || return 1
               read -ra ids <<<"${ids}"
               [[ ${#ids[@]} -eq 1 ]] || { echo "Run ${run_id} has no single lockfile for ${image}."; return 1; }
@@ -154,7 +174,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [alma9, alma10]
+        image: ${{ fromJSON(needs.guard.outputs.images) }}
     env:
       IMAGE: ${{ matrix.image }}
     steps:

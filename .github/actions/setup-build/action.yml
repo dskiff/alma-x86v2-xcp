@@ -12,7 +12,9 @@ inputs:
     default: .
   image:
     description: >-
-      The image the job builds (alma9, alma10), whose locked RPMs are cached.
+      The image the job builds (one of release/inputs.toml's images), whose
+      locked RPMs are cached. An image with no lockfile yet (RPM lock's first
+      run for a new one) skips the cache.
     required: true
 
 runs:
@@ -156,9 +158,11 @@ runs:
       run: |
         "${GITHUB_ACTION_PATH}/rpm-cache.sh" key "${HOME}/.cache/alma-x86v2-xcp/rpms" "${IMAGE}"
 
-    # A tag, as above.
+    # A tag, as above. Skipped, with the two steps after it, for an image
+    # with no lockfile yet.
     - name: Restore the RPM cache
       id: rpm-restore
+      if: steps.rpm-key.outputs.skip != 'true'
       uses: actions/cache/restore@v6.1.0 # zizmor: ignore[unpinned-uses]
       with:
         path: ${{ steps.rpm-key.outputs.path }}
@@ -169,6 +173,7 @@ runs:
     # the locked ones, so a saved entry holds one lockfile's packages.
     - name: Fetch the locked RPMs
       id: rpm-fill
+      if: steps.rpm-key.outputs.skip != 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -182,7 +187,8 @@ runs:
     # so a failed build still leaves the packages cached.
     - name: Save the RPM cache
       if: >-
-        steps.rpm-restore.outputs.cache-hit != 'true'
+        steps.rpm-key.outputs.skip != 'true'
+        && steps.rpm-restore.outputs.cache-hit != 'true'
         && steps.rpm-fill.outputs.complete == 'true'
       uses: actions/cache/save@v6.1.0 # zizmor: ignore[unpinned-uses]
       with:

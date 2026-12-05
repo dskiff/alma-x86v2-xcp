@@ -94,16 +94,22 @@ locals {
   # even a slow TCG build.
   # Each image's kickstart, as the build serves it. The disk layout is shared
   # (http/storage.ks.pkrtpl).
+  # The images, by their package repositories: every image has an
+  # rpms/<image>.repos, as it has an <image>.pkr.hcl and an
+  # http/<image>.ks.pkrtpl (release/inputs.toml lists them, and CI checks
+  # the files are there).
+  images = [for f in fileset("${path.root}/rpms", "*.repos") : trimsuffix(f, ".repos")]
+
   # rpms/<image>.repos: one "<name> <url>" line per repository.
   rpm_repos = {
-    for image in ["alma9", "alma10"] : image => [
+    for image in local.images : image => [
       for line in split("\n", file("${path.root}/rpms/${image}.repos")) : regex("^(\\S+)\\s+(\\S+)$", trimspace(line))
       if length(regexall("^\\w+\\s+https://\\S+$", trimspace(line))) > 0
     ]
   }
 
   kickstarts = {
-    for image in ["alma9", "alma10"] : image => templatefile("${path.root}/http/${image}.ks.pkrtpl", {
+    for image in local.images : image => templatefile("${path.root}/http/${image}.ks.pkrtpl", {
       build_ssh_authorized_key = local.build_ssh_authorized_key
       repos = var.rpm_repo_url != "" ? "url --url=${var.rpm_repo_url}/${image}/" : join("\n", [
         for i, r in local.rpm_repos[image] : i == 0 ? "url --url=${r[1]}" : "repo --name=${r[0]} --baseurl=${r[1]}"

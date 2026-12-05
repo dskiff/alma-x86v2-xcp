@@ -64,7 +64,9 @@ The verdict for one image, in order:
            bytes); or a step changed it with nothing that can change it.
   same     its .vhd is byte for byte the release's: nothing to release.
   held     a step is held (above).
-  release  it differs, and every step that changed it releases.
+  release  it differs, and every step that changed it releases; or it's new:
+           release/inputs.toml lists it and the release doesn't have it, so
+           there's nothing to compare with, and its first release is due.
 
 The run's outcome is the strictest of its images': a broken build releases
 nothing; drift holds everything (every release carries every image); held
@@ -468,7 +470,7 @@ def judge(
     image: str,
     *,
     tag: str,
-    base: dict,
+    base: dict | None,
     build: dict | None,
     same_commit: bool,
     commits: list[dict],
@@ -477,13 +479,19 @@ def judge(
     failures: list[dict],
     rules: dict[str, str],
     titles: dict[str, str],
+    daily: bool | None = None,
 ) -> dict:
     """One image's verdict, with what it rests on.
 
     commits are main's since the release, oldest first, each with its classes
     per image (commits_since); ledger the image-digests ledger's entries.
     release_rebuild is read_release_rebuild's on the daily run, else None.
+    base is None for a new image, which the release doesn't have; daily
+    then says whether this is the daily run (otherwise it's whether there's
+    a release_rebuild), which builds main's head again and so checks drift.
     """
+    if daily is None:
+        daily = release_rebuild is not None
     out = {
         "image": image,
         "verdict": None,
@@ -492,7 +500,8 @@ def judge(
         "message": "",
         "details": [],
         "context": [],
-        "base": {"vhd_sha256": base["vhd_sha256"], "content_digest": base["content_digest"]},
+        "base": None if base is None else {k: base[k] for k in ("vhd_sha256", "content_digest")},
+        "new": base is None,
         "build": None if build is None else {k: build[k] for k in ("vhd_sha256", "content_digest")},
         "changed": None,
         "release_rebuild": None if release_rebuild is None else release_rebuild["verdict"],
@@ -506,7 +515,7 @@ def judge(
         # Without today's rebuild of the release (a push run), drift isn't
         # ruled out: an open drift issue may be the rebuild's, and only a
         # daily run can say it cleared.
-        if release_rebuild is None and alert != "drift":
+        if not daily and alert != "drift":
             checked = set(checked) - {"drift"}
         out["checked"] = sorted(checked)
         out["message"] = message
@@ -530,6 +539,24 @@ def judge(
         return verdict(
             "broken", "build-broken", set(), f"main's build of {image} failed" + (f": {why[0]}" if why else "")
         )
+
+    head = commits[-1]["sha"] if commits else None
+    earlier = first_builds(ledger, image).get(head) if head else None
+    if base is None:
+        # A new image: nothing published to compare with, or to rebuild. Its
+        # one drift check is main's head built again against its first build.
+        if earlier is not None and earlier["vhd_sha256"] != build["vhd_sha256"]:
+            diff = runner_diff(earlier["runner"], build["runner"])
+            out["drift_kind"] = drift_kind(earlier["content_digest"] != build["content_digest"], diff)
+            runner_lines(diff, "its first build", "this build")
+            return verdict(
+                "drift",
+                "drift",
+                ALL_CHECKED,
+                f"{image} built from main's head again differs from its first build: "
+                f"the same commit built twice gave two images ({out['drift_kind']})",
+            )
+        return verdict("release", None, ALL_CHECKED, f"{image} is new: {tag} doesn't have it")
 
     vhd_differs = build["vhd_sha256"] != base["vhd_sha256"]
     content_differs = build["content_digest"] != base["content_digest"]
@@ -564,8 +591,6 @@ def judge(
             runner_lines(diff, "the release's build", "today's rebuild")
             message = f"today's rebuild of {tag} doesn't give its published bytes: the runner or upstream moved"
         return verdict("drift", "drift", {"build-broken", "drift"}, f"{image}: {message} ({out['drift_kind']})")
-    head = commits[-1]["sha"] if commits else None
-    earlier = first_builds(ledger, image).get(head) if head else None
     if same_commit or (earlier is not None and earlier["vhd_sha256"] != build["vhd_sha256"]):
         ref = base if same_commit else earlier
         name = f"{tag}'s build" if same_commit else "its first build"
@@ -674,7 +699,9 @@ def summary(result: dict) -> str:
         ch = i["changed"]
         vhd = "?" if ch is None else ("differs" if ch["vhd"] else "same")
         content = "?" if ch is None else ("differs" if ch["content"] else "same")
-        cf = i["release_rebuild"] or "not today"
+        if i.get("new"):
+            vhd = content = "new"
+        cf = i["release_rebuild"] or ("none: new" if i.get("new") else "not today")
         at = ", ".join(f"`{s['to']}` ({s['verdict']})" for s in i["steps"]) or "-"
         lines.append(f"| {i['image']} | **{i['verdict']}** | {vhd} | {content} | {cf} | {at} |")
     lines.append("")
@@ -891,20 +918,20 @@ def cmd_decide(args: argparse.Namespace) -> int:
 
     images = []
     for image in table.images:
-        if image not in base:
-            fail(f"{args.base_tag} has no {image}: a new image needs a release first")
+        # An image the release doesn't have is new (judge says so), and has
+        # nothing to rebuild.
         build = read_snapshot(args.snapshots / f"check-{image}")
         if build is None and not any(f["kind"] == "build" and f.get("image") == image for f in failures):
             # The job didn't fail, so the snapshot is missing on the check's side.
             fail(f"no snapshot of {image}, though its build didn't fail: a download failed?")
         rebuild = None
-        if args.release_rebuild:
+        if args.release_rebuild and image in base:
             rebuild = read_release_rebuild(args.release_rebuild, image, base[image])
         images.append(
             judge(
                 image,
                 tag=args.base_tag,
-                base=base[image],
+                base=base.get(image),
                 build=build,
                 same_commit=same_commit,
                 commits=commits,
@@ -913,6 +940,7 @@ def cmd_decide(args: argparse.Namespace) -> int:
                 failures=failures,
                 rules=rules,
                 titles=titles,
+                daily=bool(args.release_rebuild),
             )
         )
 

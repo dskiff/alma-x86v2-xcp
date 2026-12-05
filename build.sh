@@ -1,6 +1,10 @@
 #!/bin/bash
-# Build a specific target or all targets (in parallel).
-# Usage: ./build.sh [alma9|alma10]
+# Build one image, or every image (in parallel).
+# Usage: ./build.sh [<image>]
+#
+# The images are the templates here: <image>.pkr.hcl, besides common.pkr.hcl.
+# release/inputs.toml's images lists the same ones, which CI checks
+# (scripts/release/inputs.py check).
 
 set -eux -o pipefail
 
@@ -16,8 +20,14 @@ unset BUILD_SH_AGENT
 
 cd "$(dirname "$0")"
 
-if [[ $# -gt 1 || ($# -eq 1 && "$1" != "alma9" && "$1" != "alma10") ]]; then
-  echo "Usage: $0 [alma9|alma10]" >&2
+all_images=()
+for template in *.pkr.hcl; do
+  if [[ "${template}" != common.pkr.hcl ]]; then
+    all_images+=("${template%.pkr.hcl}")
+  fi
+done
+if [[ $# -gt 1 || ($# -eq 1 && ("$1" == common || "$1" == */* || ! -f "$1.pkr.hcl")) ]]; then
+  echo "Usage: $0 [${all_images[*]}]" >&2
   exit 2
 fi
 
@@ -61,7 +71,7 @@ vars=(
 # floating repositories in rpms/<image>.repos instead: that is how the
 # lockfile is made (scripts/build/rpm-lock.py lock), and the image isn't
 # reproducible.
-if [[ $# -eq 1 ]]; then images=("$1"); else images=(alma9 alma10); fi
+if [[ $# -eq 1 ]]; then images=("$1"); else images=("${all_images[@]}"); fi
 server=""
 port_file=""
 trap 'if [[ -n "${server}" ]]; then kill "${server}" 2>/dev/null; fi; rm -f "${port_file}"; ssh-agent -k >/dev/null' EXIT

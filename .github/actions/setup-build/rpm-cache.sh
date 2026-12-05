@@ -11,7 +11,10 @@
 #
 #   rpm-cache.sh key <cache dir> <image>
 #       Write the actions/cache key, restore prefix and path to $GITHUB_OUTPUT,
-#       and RPM_CACHE to $GITHUB_ENV.
+#       and RPM_CACHE to $GITHUB_ENV. Without a lockfile (a new image's
+#       first, which RPM lock's unlocked build writes), write skip=true
+#       instead: there's nothing to cache. A locked build then fails in
+#       rpm-lock.py fetch, which says the lockfile is missing.
 #   rpm-cache.sh fill <cache dir> <image>
 #       Drop every cached file the lockfile doesn't list or whose content
 #       doesn't match its name, then download what's missing with the
@@ -31,6 +34,11 @@ cmd="$1"
 cache="$2"
 image="$3"
 if [[ ! -f "rpms/${image}.lock" ]]; then
+  if [[ "${cmd}" == key ]]; then
+    echo "::notice::No rpms/${image}.lock yet (a new image's first lock): not using the RPM cache"
+    echo "skip=true" >>"${GITHUB_OUTPUT}"
+    exit 0
+  fi
   echo "::error::No rpms/${image}.lock in this checkout"
   exit 1
 fi
