@@ -132,6 +132,7 @@ globs = [
   "scripts/build/disk.sh",
   "scripts/build/lvm-*.py",
   "scripts/build/rpmdb-times.py",
+  "scripts/build/shadow-dates.py",
   "scripts/build/vhd-footer.py",
   "scripts/build/image-digest.sh",
   "scripts/build/manifest.py",
