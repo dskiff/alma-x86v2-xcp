@@ -1,4 +1,4 @@
-"""Tests for the lockfile seal in scripts/build/rpm-lock.py.
+"""Tests for the lockfile seal and grammar in scripts/build/rpm-lock.py.
 
 Run: python3 -m unittest discover -s scripts/tests
 """
@@ -6,6 +6,7 @@ Run: python3 -m unittest discover -s scripts/tests
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
@@ -127,6 +128,90 @@ class SealTest(unittest.TestCase):
         ):
             rpm_lock.fetch("img", str(self.root / "out"))
         self.assertFalse((self.root / "out").exists())
+
+
+def reseal(body: str) -> str:
+    """body with a fresh seal, as if rpm-lock.py lock had written it."""
+    return body + f"# Seal: {hashlib.sha256(body.encode()).hexdigest()}\n"
+
+
+class ValidateTest(unittest.TestCase):
+    """rpm-lock.py validate, which RPM lock push runs on a lock run's artifact."""
+
+    REPOS = "# a comment\nbaseos https://example.org/9/BaseOS/\nepel   https://example.org/epel/9\n"
+    BODY = (
+        "# header\n"
+        "repo baseos https://example.org/9/BaseOS/ 100\n"
+        "repo epel https://example.org/epel/9/ 7\n"
+        f"comps baseos repodata/c.xml.gz {'a' * 64}\n"
+        f"rpm baseos Packages/bash-5.1-1.x86_64.rpm {'b' * 64} 10\n"
+        f"rpm epel Packages/z/zstd-1.5-1.el9.x86_64.rpm {'c' * 64} 11\n"
+    )
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.repos = self.dir / "img.repos"
+        self.repos.write_text(self.REPOS)
+        self.lock = self.dir / "img.lock"
+
+    def validate(self, data):
+        """validate()'s exit status and stderr for a lockfile's contents."""
+        self.lock.write_bytes(data.encode() if isinstance(data, str) else data)
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            try:
+                rpm_lock.validate(str(self.lock), str(self.repos))
+            except SystemExit as e:
+                return e.code, err.getvalue()
+        return 0, err.getvalue()
+
+    def assertRejects(self, data, message):
+        status, err = self.validate(data)
+        self.assertEqual(status, 1, err)
+        self.assertIn(message, err)
+
+    def test_accepts_a_lockfile_as_lock_writes_it(self):
+        self.assertEqual(self.validate(reseal(self.BODY)), (0, ""))
+
+    def test_accepts_the_committed_lockfiles(self):
+        for lock in sorted((ROOT / "rpms").glob("*.lock")):
+            with self.subTest(lock=lock.name):
+                self.repos.write_text(lock.with_suffix(".repos").read_text())
+                self.assertEqual(self.validate(lock.read_bytes())[0], 0)
+
+    def test_rejects_a_broken_seal(self):
+        self.assertRejects(reseal(self.BODY).replace(" 100\n", " 101\n"), "seal doesn't match")
+        self.assertRejects(self.BODY, "seal doesn't match")
+
+    def test_rejects_other_repositories(self):
+        other = self.BODY.replace("https://example.org/epel/9/", "https://evil.example/epel/9/")
+        self.assertRejects(reseal(other), "aren't")
+        dropped = self.BODY.replace("repo epel https://example.org/epel/9/ 7\n", "")
+        self.assertRejects(reseal(dropped), "no repo line for epel")
+
+    def test_rejects_paths_out_of_the_repository(self):
+        for path in ("../x.rpm", "Packages/../../x.rpm", "/etc/x.rpm", "./x.rpm", "Packages/x y.rpm"):
+            with self.subTest(path=path):
+                bad = self.BODY.replace("Packages/bash-5.1-1.x86_64.rpm", path)
+                self.assertRejects(reseal(bad), "not a repo, comps or rpm line")
+
+    def test_rejects_malformed_lines(self):
+        for old, new in (
+            (" 100\n", " 100 extra\n"),
+            ("https://example.org/9/BaseOS/", "http://example.org/9/BaseOS/"),
+            ("a" * 64, "A" * 64),
+            ("rpm baseos", "rpm  baseos"),
+            ("# header\n", "\n"),
+        ):
+            with self.subTest(new=new):
+                self.assertRejects(reseal(self.BODY.replace(old, new, 1)), "not a repo, comps or rpm line")
+
+    def test_rejects_non_ascii_and_oversize(self):
+        self.assertRejects(reseal(self.BODY + "# caf\u00e9\n"), "printable ASCII")
+        self.assertRejects(reseal(self.BODY + "#\tx\n"), "printable ASCII")
+        self.assertRejects(reseal(self.BODY).rstrip("\n"), "printable ASCII")
+        self.assertRejects(reseal(self.BODY + "#" * rpm_lock.MAX_LOCK + "\n"), "over")
 
 
 if __name__ == "__main__":

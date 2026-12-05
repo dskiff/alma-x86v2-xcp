@@ -30,9 +30,9 @@ on:
   pull_request:
     # Also whatever decides which packages a build installs: the kickstarts'
     # package lists, and the CIS remediations, which install packages too.
-    # The same list is the guard job's is_input() below and the plan step's
-    # in rpm-lock-push.yml; scripts/tests/test_lock_inputs.py checks that
-    # the three agree.
+    # The same list is scripts/build/rpm-lock-run.sh's is-input, which the
+    # guard below and rpm-lock-push.yml use; scripts/tests/test_lock_inputs.py
+    # checks that the two agree.
     paths:
       - ".github/workflows/rpm-lock.yml"
       - "*.pkr.hcl"
@@ -69,8 +69,9 @@ jobs:
       EVENT: ${{ github.event_name }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      # The head's release/inputs.toml, for its image list: no step here
-      # runs anything else from it.
+      # The head's release/inputs.toml, for its image list, and
+      # scripts/build/rpm-lock-run.sh: no step here runs anything else from
+      # it.
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
@@ -79,8 +80,8 @@ jobs:
 
       # release/inputs.toml's images, the one list of them: the lock job's
       # matrix, and the lockfiles a lock commit must hold. A new image's
-      # first lock is the same as any other's. (rpm-lock-push.yml keeps a
-      # literal list, which scripts/tests/test_image_list.py checks.)
+      # first lock is the same as any other's. (rpm-lock-push.yml reads the
+      # same list from the branch.)
       - name: List the images
         id: images
         run: |
@@ -101,18 +102,8 @@ jobs:
         env:
           IMAGES: ${{ steps.images.outputs.images }}
         run: |
-          # This workflow's on.pull_request.paths, and rpm-lock-push.yml's
-          # is_input(): scripts/tests/test_lock_inputs.py checks they agree.
-          is_input() {
-            case "$1" in
-              .github/workflows/rpm-lock.yml | http/* | rpms/* | scripts/guest/cis-scan.sh | scripts/build/rpm-lock.py) return 0 ;;
-              */*) return 1 ;;
-              *.pkr.hcl) return 0 ;;
-            esac
-            return 1
-          }
           is_lock_commit() {
-            local repo="repos/${GITHUB_REPOSITORY}" commit run_id run parent compare sha files image ids zip want have
+            local repo="repos/${GITHUB_REPOSITORY}" commit run_id run run_sha parent image dir want have
             commit="$(gh api "${repo}/commits/${HEAD_SHA}")" || return 1
             jq -e '(.parents | length) == 1 and (.files | length) > 0 and (.files | length) < 300
                 and all(.files[]; .filename | test("^rpms/[a-z0-9]+\\.lock$"))' <<<"${commit}" >/dev/null || return 1
@@ -123,29 +114,15 @@ jobs:
                 .path == ".github/workflows/rpm-lock.yml"
                 and .head_repository.full_name == $repo
                 and .head_branch == $branch' <<<"${run}" >/dev/null || return 1
+            run_sha="$(jq -r .head_sha <<<"${run}")"
             parent="$(jq -r '.parents[0].sha' <<<"${commit}")"
-            if [[ "$(jq -r .head_sha <<<"${run}")" != "${parent}" ]]; then
-              compare="$(gh api "${repo}/compare/$(jq -r .head_sha <<<"${run}")...${parent}")" || return 1
-              jq -e '.status == "ahead" and .total_commits <= 250' <<<"${compare}" >/dev/null || return 1
-              for sha in $(jq -r '.commits[].sha' <<<"${compare}"); do
-                files="$(gh api "${repo}/commits/${sha}?per_page=300" --jq '[.files[].filename]')" || return 1
-                [[ "$(jq length <<<"${files}")" -lt 300 ]] || return 1
-                while read -r file; do
-                  if is_input "${file}"; then
-                    echo "${sha} changed ${file} after run ${run_id}'s commit."
-                    return 1
-                  fi
-                done < <(jq -r '.[]' <<<"${files}")
-              done
-            fi
-            zip="$(mktemp)"
+            # No App commit is skipped here (no run argument): one between
+            # the run's commit and the parent changed rpms/, an input.
+            scripts/build/rpm-lock-run.sh inputs-changed "${run_sha}" "${parent}" || return 1
+            dir="$(mktemp -d)"
             for image in $(jq -r '.[]' <<<"${IMAGES}"); do
-              ids="$(gh api "${repo}/actions/runs/${run_id}/artifacts?name=lock-${image}" --jq '[.artifacts[] | select(.expired | not) | .id] | join(" ")')" || return 1
-              read -ra ids <<<"${ids}"
-              [[ ${#ids[@]} -eq 1 ]] || { echo "Run ${run_id} has no single lockfile for ${image}."; return 1; }
-              gh api "${repo}/actions/artifacts/${ids[0]}/zip" >"${zip}" || return 1
-              [[ "$(unzip -Z1 "${zip}")" == "${image}.lock" ]] || return 1
-              want="$(unzip -p "${zip}" "${image}.lock" | git hash-object --no-filters --stdin)"
+              scripts/build/rpm-lock-run.sh fetch "${run_id}" "${image}" "${dir}/${image}.lock" || return 1
+              want="$(git hash-object --no-filters "${dir}/${image}.lock")"
               have="$(gh api "${repo}/contents/rpms/${image}.lock?ref=${HEAD_SHA}" --jq 'select(.type == "file") | .sha')" || return 1
               [[ -n "${have}" && "${want}" == "${have}" ]] || { echo "rpms/${image}.lock isn't run ${run_id}'s."; return 1; }
             done
