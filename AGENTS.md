@@ -89,10 +89,10 @@ reference; this file is the short version for working in the repo.
 - Scripts live by class: `scripts/guest/` runs in the VM (image
   definition), `scripts/build/` is the host-side build (tooling),
   `scripts/repro/` and `scripts/release/` are CI and release machinery (not
-  inputs). A new script goes in the directory for its class; the globs in
-  `release/inputs.toml` then cover it.
+  inputs). A new script goes in the directory for its class, and still needs
+  its own entry in `release/inputs.toml`.
 - Shell: `#!/bin/bash` with `set -eux -o pipefail`; must pass shellcheck.
-- Python: stdlib only, `python3 scripts/x.py`, ruff-clean (`ruff.toml`);
+- Python: stdlib only, `python3 scripts/<dir>/x.py`, ruff-clean (`ruff.toml`);
   tests with `python3 -m unittest discover -s scripts/tests`.
 - Comments and docs explain why, in full sentences. Update README.md when
   behaviour changes.

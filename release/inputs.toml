@@ -13,9 +13,7 @@
 # .vhd did, the difference came from outside the repo.
 #
 # A path that no entry matches is Build tooling for every image (hold), and
-# `check` fails on it, so a new file must be added here. Scripts are covered
-# by their directory (scripts/guest, build, repro, release), so a new script
-# only needs to go in the right one.
+# `check` fails on it, so a new file must be added here.
 
 # The images, as the {image} placeholder in a glob expands.
 images = ["alma9", "alma10"]
@@ -25,6 +23,7 @@ images = ["alma9", "alma10"]
 # (So does a revision-only lock bump, to show the image didn't change.)
 reproducibility_check = [
   ".github/workflows/reproducibility.yml",
+  # With boot-test.sh and stale-fill.py.
   "scripts/repro/**",
   # Helpers that compare.py and preview.py import.
   "scripts/release/release_common.py",
@@ -108,11 +107,14 @@ lines = [
 globs = ["http/{image}.ks.pkrtpl", "rpms/{image}.repos"]
 default-class = "definition"
 
-# scripts/guest/ holds the scripts Packer runs inside the VM.
 [[paths]]
 globs = [
   "http/storage.ks.pkrtpl",
-  "scripts/guest/**",
+  "scripts/guest/seal.sh",
+  "scripts/guest/cis-scan.sh",
+  "scripts/guest/remove-scan-tools.sh",
+  "scripts/guest/check-*.sh",
+  "scripts/guest/collect-evidence.sh",
 ]
 default-class = "definition"
 
@@ -124,9 +126,17 @@ globs = [
   "devbox.lock",
   "build.sh",
   ".github/actions/setup-build/**",
-  # scripts/build/ holds the host side: serving the locked packages, and
-  # turning Packer's disk into the normalized VHD.
-  "scripts/build/**",
+  "scripts/build/finalize*.sh",
+  "scripts/build/normalize.sh",
+  "scripts/build/repack-xfs.sh",
+  "scripts/build/disk.sh",
+  "scripts/build/lvm-*.py",
+  "scripts/build/rpmdb-times.py",
+  "scripts/build/vhd-footer.py",
+  "scripts/build/image-digest.sh",
+  "scripts/build/manifest.py",
+  "scripts/build/serve-rpms.py",
+  "scripts/build/rpm-lock.py",
 ]
 default-class = "tooling"
 
@@ -148,11 +158,22 @@ globs = [
   # verify-iso.sh checks the ISO's signed checksum against these keys.
   "verify-iso.sh",
   "keys/**",
-  # The Reproducibility workflow's machinery (also listed above).
+  # The release's plan, draft, notes and version.
+  "scripts/release/plan.sh",
+  "scripts/release/draft.sh",
+  "scripts/release/notes.sh",
+  "scripts/release/version.sh",
+  # Mints the release App's token for the release and ledger jobs.
+  "scripts/release/app-token.sh",
+  # With boot-test.sh and stale-fill.py.
   "scripts/repro/**",
-  # The release pipeline: this table's classifier, the release check, the
-  # ledger, release.json, notes and tags, and the release App's token.
-  "scripts/release/**",
+  # inputs.py, the release check, the release.json and ledger scripts, and
+  # their helpers.
+  "scripts/release/check.py",
+  "scripts/release/inputs.py",
+  "scripts/release/metadata.py",
+  "scripts/release/ledger.py",
+  "scripts/release/release_common.py",
   "scripts/tests/**",
   "release/**",
 ]

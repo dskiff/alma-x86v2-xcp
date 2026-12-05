@@ -2,8 +2,8 @@
 """Write a release's release.json: what it published, and what it was built from.
 
 Usage: metadata.py --tag TAG --commit SHA --run-url URL --reasons FILE
-                       [--prerelease] [--base TAG --base-assets DIR]
-                       [--classification FILE] ASSETS_DIR > release.json
+                   [--prerelease] [--base TAG --base-assets DIR]
+                   [--classification FILE] ASSETS_DIR > release.json
 
 ASSETS_DIR holds this release's <image>-<AlmaLinux version>-<tag>.SHA256SUMS,
 .content-digest and .evidence.tar.gz assets (see release.yml); each evidence

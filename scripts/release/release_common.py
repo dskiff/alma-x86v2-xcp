@@ -1,10 +1,10 @@
 """Helpers shared by the release and reproducibility scripts.
 
 Used by check.py, inputs.py, metadata.py, ledger.py, repro/preview.py and
-repro/compare.py; none of them is
-build tooling, so this file is "not an input" in release/inputs.toml (and
-part of the Reproducibility check's machinery). Keep build tooling's helpers
-out of it: a change here would then hold releases.
+repro/compare.py; none of them is build tooling, so this file is "not an
+input" in release/inputs.toml (and part of the Reproducibility check's
+machinery). Keep build tooling's helpers out of it: a change here would then
+hold releases.
 
 The name has an underscore so the scripts can `import release_common`; the
 repro/ scripts put scripts/release/ on sys.path first. Python 3.9 or later.
@@ -35,7 +35,7 @@ def fail(msg: str) -> NoReturn:
 
 
 def load(name: str, path: Path):
-    """Import a sibling script whose file name has a hyphen (ledger.py) as a module."""
+    """Import a script by its path, under a module name of the caller's choosing."""
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module  # dataclasses look their module up

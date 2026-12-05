@@ -18,10 +18,10 @@ script does everything after the builds:
       The number of the oldest open issue with the label, or nothing.
 
   check.py decide --base-dir DIR --base-tag TAG --base-commit SHA --head SHA
-                          --commits FILE --snapshots DIR --ledger FILE
-                          --failures FILE --run-url URL --summary FILE
-                          [--release-rebuild DIR] [--drift-open N]
-                          [--approve REASON] > outcome.json
+                  --commits FILE --snapshots DIR --ledger FILE
+                  --failures FILE --run-url URL --summary FILE
+                  [--release-rebuild DIR] [--drift-open N]
+                  [--approve REASON] > outcome.json
       The verdict for each image, the run's outcome, the alerts to raise and
       to clear, and when it releases, the reasons for the release notes.
 
