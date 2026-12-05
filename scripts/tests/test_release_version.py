@@ -1,4 +1,4 @@
-"""Tests for scripts/release-version.sh.
+"""Tests for scripts/release/version.sh.
 
 Run: python3 -m unittest discover -s scripts/tests
 """
@@ -13,10 +13,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "scripts" / "release-version.sh"
+SCRIPT = ROOT / "scripts" / "release" / "version.sh"
 
-sys.path.insert(0, str(ROOT / "scripts"))  # release-ledger.py imports release_common
-spec = importlib.util.spec_from_file_location("release_ledger", ROOT / "scripts" / "release-ledger.py")
+sys.path.insert(0, str(ROOT / "scripts" / "release"))  # scripts/release/ledger.py imports release_common
+spec = importlib.util.spec_from_file_location("release_ledger", ROOT / "scripts" / "release" / "ledger.py")
 rl = importlib.util.module_from_spec(spec)
 sys.modules["release_ledger"] = rl
 spec.loader.exec_module(rl)
@@ -80,7 +80,7 @@ class Check(unittest.TestCase):
                     self.assertEqual(p.stdout, expected + "\n")
 
     def test_ledger_pattern_agrees(self):
-        """release-ledger.py's RELEASE_TAG accepts exactly the full release tags."""
+        """scripts/release/ledger.py's RELEASE_TAG accepts exactly the full release tags."""
         for tag, expected in TAGS.items():
             with self.subTest(tag=tag):
                 is_full = expected is not None and expected.startswith("full ")

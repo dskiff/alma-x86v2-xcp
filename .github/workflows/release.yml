@@ -1,14 +1,14 @@
 name: Release
 
 # Builds every image and publishes them as one release, versioned
-# v0.<UTC date>.<patch> (see scripts/release-version.sh). It runs when:
+# v0.<UTC date>.<patch> (see scripts/release/version.sh). It runs when:
 #   - the Release check (release-check.yml) calls it: main's images differ
 #     from the latest release through explained changes, or a manual check
 #     approved them. Each image's build here has to give the .vhd the check
 #     built from the same commit (expect), or nothing is published.
 #   - someone runs it by hand. From a branch other than main, it makes a
 #     pre-release instead.
-# scripts/release-plan.sh decides; see it for the rules.
+# scripts/release/plan.sh decides; see it for the rules.
 
 on:
   workflow_dispatch:
@@ -99,7 +99,7 @@ jobs:
         run: |
           gh api --paginate "repos/${GH_REPO}/releases?per_page=100" \
             --jq '.[] | select((.draft or .prerelease) | not) | "\(.tag_name) \(.published_at)"' \
-            | scripts/release-plan.sh
+            | scripts/release/plan.sh
 
   # The same checks as a PR, on the commit about to be released. Among them,
   # verify-iso.sh fails within a minute when a point release has moved an ISO
@@ -114,7 +114,7 @@ jobs:
     # documented for ./ paths; the $/ form zizmor suggests is for actions.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
 
-  # scripts/release-draft.sh tags the commit with the next version, which
+  # scripts/release/draft.sh tags the commit with the next version, which
   # reserves it (creating a tag that exists fails), and creates the draft the
   # images upload to; the publish job releases it once every image is attached.
   # A re-run of this run reuses its draft, and drafts that failed runs left
@@ -157,7 +157,7 @@ jobs:
         env:
           APP_CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
           APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-        run: scripts/app-token.sh
+        run: scripts/release/app-token.sh
 
       # The App's token goes to the one call that creates the tag; listing,
       # deleting and creating drafts use the workflow's.
@@ -170,13 +170,13 @@ jobs:
           PRERELEASE: "false"
           SHA: ${{ github.sha }}
           BASE: ${{ needs.plan.outputs.base }}
-        run: scripts/release-draft.sh
+        run: scripts/release/draft.sh
 
       - name: Revoke the release App's token
         if: always() && steps.token.outputs.token != ''
         env:
           TOKEN: ${{ steps.token.outputs.token }}
-        run: scripts/app-token.sh revoke
+        run: scripts/release/app-token.sh revoke
 
   pre-draft:
     name: Draft pre-release
@@ -205,7 +205,7 @@ jobs:
           PRERELEASE: "true"
           SHA: ${{ github.sha }}
           BASE: ${{ needs.plan.outputs.base }}
-        run: scripts/release-draft.sh
+        run: scripts/release/draft.sh
 
   # The jobs below run after whichever draft job ran. A skipped job skips
   # the jobs that need it, however indirectly, unless their if: says
@@ -245,7 +245,7 @@ jobs:
         id: build
         env:
           PKR_VAR_release: ${{ env.VERSION }}
-          # scripts/finalize.sh: fail rather than ship a VHD it couldn't normalize.
+          # scripts/build/finalize.sh: fail rather than ship a VHD it couldn't normalize.
           FINALIZE_REQUIRE_NORMALIZE: "1"
         run: scripts/repro/ci-build.sh "${IMAGE}"
 
@@ -277,12 +277,12 @@ jobs:
           BUILD_DIR: ${{ steps.build.outputs.dir }}
         run: |
           vhds=("${BUILD_DIR}"/*.vhd)
-          scripts/boot-test.sh "${vhds[0]}"
+          scripts/repro/boot-test.sh "${vhds[0]}"
 
       # Release assets must be under 2 GiB, which the raw VHD may not be, so it
       # ships zstd-compressed. Each image also gets a checksum file (for the
       # .vhd and the .vhd.zst), its content digest (.content-digest, from
-      # scripts/image-digest.sh), and a tarball of the rest of its build
+      # scripts/build/image-digest.sh), and a tarball of the rest of its build
       # directory: the build evidence, the content digest's manifests, the
       # serial log and runner.txt, the runner's tool versions
       # (scripts/repro/runner-info.sh), which a later rebuild that differs is
@@ -303,7 +303,7 @@ jobs:
           build_dir="${BUILD_DIR}"
           build_name="${build_dir##*/}"
 
-          installed="$(python3 scripts/release_common.py almalinux-version "${build_dir}/build-evidence/os-release")"
+          installed="$(python3 scripts/release/release_common.py almalinux-version "${build_dir}/build-evidence/os-release")"
           iso="$(sed -nE 's|^[[:space:]]*iso_url[[:space:]]*=.*/AlmaLinux-([0-9]+\.[0-9]+)-[^/"]*-boot\.iso".*$|\1|p' "${IMAGE}.pkr.hcl")"
           if [[ ! "${installed}" =~ ^[0-9]+\.[0-9]+$ || "${installed}" != "${iso}" ]]; then
             echo "::error::${IMAGE} installed AlmaLinux '${installed}' with the '${iso}' installer; bump the ISO in ${IMAGE}.pkr.hcl"
@@ -382,7 +382,7 @@ jobs:
           # With history: release.json lists the commits since the base.
           fetch-depth: 0
 
-      # scripts/release-notes.sh writes the title and notes: why this release
+      # scripts/release/notes.sh writes the title and notes: why this release
       # happened, the images, and each image's package changes since the
       # previous full release, from the packages.txt in the evidence. Then the
       # repository changes: GitHub's generated notes, counted from that same
@@ -405,13 +405,13 @@ jobs:
           printf '%s\n' "${REASONS}" >"${work}/reasons.txt"
           gh api --method POST "repos/${GH_REPO}/releases/generate-notes" "${args[@]}" \
             --jq .body >"${work}/changes.md"
-          scripts/release-notes.sh "${work}"
+          scripts/release/notes.sh "${work}"
           cat "${work}/title" "${work}/notes.md"
 
       # release.json: the release in machine-readable form, for the release
       # check and the image-digests ledger to read instead of the notes. Each
       # image's digests, runner and input classes, whether it changed since
-      # the base, and the commits since the base (scripts/release-json.py). Uploaded while the
+      # the base, and the commits since the base (scripts/release/metadata.py). Uploaded while the
       # release is still a draft, so a published release always has it.
       - name: Write release.json
         env:
@@ -426,13 +426,13 @@ jobs:
           if [[ "${PRERELEASE}" == true ]]; then
             args+=(--prerelease)
           fi
-          # Each image's input classes since the base (scripts/release-inputs.py,
+          # Each image's input classes since the base (scripts/release/inputs.py,
           # release/inputs.toml).
           if [[ -n "${BASE}" ]]; then
-            python3 scripts/release-inputs.py classify "${BASE}" "${SHA}" >"${work}/classification.json"
+            python3 scripts/release/inputs.py classify "${BASE}" "${SHA}" >"${work}/classification.json"
             args+=(--classification "${work}/classification.json")
           fi
-          python3 scripts/release-json.py "${args[@]}" "${work}/current" >"${work}/release.json"
+          python3 scripts/release/metadata.py "${args[@]}" "${work}/current" >"${work}/release.json"
           cat "${work}/release.json"
           gh release upload "${TAG}" "${work}/release.json" --clobber
 
@@ -455,7 +455,7 @@ jobs:
             -f "name=$(<"${work}/title")" -F "body=@${work}/notes.md" \
             --jq '"Published \(.html_url)"'
 
-  # The image-digests ledger (scripts/release-ledger.py): each published
+  # The image-digests ledger (scripts/release/ledger.py): each published
   # image's digests against the commit it was built from, appended to
   # ledger.jsonl on the orphan branch image-digests. Only full releases,
   # which are built from main (the draft job, not pre-draft): a pre-release's
@@ -492,7 +492,7 @@ jobs:
           work="${RUNNER_TEMP}/ledger"
           mkdir -p "${work}"
           gh release download "${TAG}" --dir "${work}" --pattern release.json
-          python3 scripts/release-ledger.py from-release --tag "${TAG}" --commit "${GITHUB_SHA}" \
+          python3 scripts/release/ledger.py from-release --tag "${TAG}" --commit "${GITHUB_SHA}" \
             "${work}/release.json" >"${work}/entries.jsonl"
           cat "${work}/entries.jsonl"
 
@@ -504,15 +504,15 @@ jobs:
         env:
           APP_CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
           APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-        run: scripts/app-token.sh
+        run: scripts/release/app-token.sh
 
       - name: Append to the ledger
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-        run: python3 scripts/release-ledger.py append "${RUNNER_TEMP}/ledger/entries.jsonl"
+        run: python3 scripts/release/ledger.py append "${RUNNER_TEMP}/ledger/entries.jsonl"
 
       - name: Revoke the release App's token
         if: always() && steps.token.outputs.token != ''
         env:
           TOKEN: ${{ steps.token.outputs.token }}
-        run: scripts/app-token.sh revoke
+        run: scripts/release/app-token.sh revoke

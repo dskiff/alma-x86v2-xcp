@@ -22,7 +22,7 @@ source "qemu" "alma9" {
     "<tab><wait>",
     "<spacebar>",
     # For the build's serial.log: the install, and the image's boot and
-    # shutdown in this build. scripts/seal.sh keeps it out of the image.
+    # shutdown in this build. scripts/guest/seal.sh keeps it out of the image.
     "console=ttyS0,115200",
     "<spacebar>",
     "rd.multipath=0 rd.iscsi=0 rd.znet=0 rd.fcoe=0 net.ifnames=0",
@@ -80,7 +80,7 @@ source "qemu" "alma9" {
 build {
   sources = ["source.qemu.alma9"]
 
-  # Build evidence only (scripts/collect-evidence.sh), not part of the image:
+  # Build evidence only (scripts/guest/collect-evidence.sh), not part of the image:
   # a commit, release or time inside the image would make two builds of the
   # same inputs differ.
   provisioner "file" {
@@ -97,7 +97,7 @@ YAML
 
   provisioner "shell" {
     execute_command = "{{ .Vars }} bash '{{ .Path }}'"
-    script          = "${path.root}/scripts/check-guest-agent.sh"
+    script          = "${path.root}/scripts/guest/check-guest-agent.sh"
   }
 
   # The CIS scan and remediation (see the script).
@@ -106,36 +106,36 @@ YAML
     environment_vars = [
       "DATASTREAM=/usr/share/xml/scap/ssg/content/ssg-almalinux9-ds.xml",
     ]
-    script = "${path.root}/scripts/cis-scan.sh"
+    script = "${path.root}/scripts/guest/cis-scan.sh"
   }
 
   # The CIS scan remounts /tmp noexec, so later scripts run via bash, not exec.
   provisioner "shell" {
     execute_command = "{{ .Vars }} sudo -E bash '{{ .Path }}'"
-    script          = "${path.root}/scripts/check-sshd.sh"
+    script          = "${path.root}/scripts/guest/check-sshd.sh"
   }
 
   # After the CIS scan, which can install packages too.
   provisioner "shell" {
     execute_command = "{{ .Vars }} sudo -E bash '{{ .Path }}'"
-    script          = "${path.root}/scripts/check-signatures.sh"
+    script          = "${path.root}/scripts/guest/check-signatures.sh"
   }
 
   provisioner "shell" {
     execute_command = "{{ .Vars }} sudo -E bash '{{ .Path }}'"
-    script          = "${path.root}/scripts/check-cloud-init-users.sh"
+    script          = "${path.root}/scripts/guest/check-cloud-init-users.sh"
   }
 
   # The scan's tools are only for the build. After the checks, and before
   # collect-evidence.sh lists the image's packages (see the script).
   provisioner "shell" {
     execute_command = "{{ .Vars }} sudo -E bash '{{ .Path }}'"
-    script          = "${path.root}/scripts/remove-scan-tools.sh"
+    script          = "${path.root}/scripts/guest/remove-scan-tools.sh"
   }
 
   provisioner "shell" {
     execute_command = "{{ .Vars }} sudo -E bash '{{ .Path }}'"
-    script          = "${path.root}/scripts/collect-evidence.sh"
+    script          = "${path.root}/scripts/guest/collect-evidence.sh"
   }
 
   provisioner "file" {
@@ -147,14 +147,14 @@ YAML
   # Must stay last: everything above creates per-instance state.
   provisioner "shell" {
     execute_command = "{{ .Vars }} sudo -E bash '{{ .Path }}'"
-    script          = "${path.root}/scripts/seal.sh"
+    script          = "${path.root}/scripts/guest/seal.sh"
   }
 
-  # scripts/finalize.sh turns the qcow2 into the VHD, after normalizing what
+  # scripts/build/finalize.sh turns the qcow2 into the VHD, after normalizing what
   # the VM wrote while it shut down (see there), and writes SHA256SUMS.
   post-processor "shell-local" {
     inline = [
-      "${path.root}/scripts/finalize.sh output/alma_9_${local.build_id} alma9",
+      "${path.root}/scripts/build/finalize.sh output/alma_9_${local.build_id} alma9",
     ]
   }
 }

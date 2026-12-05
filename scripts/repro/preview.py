@@ -12,9 +12,9 @@ merge base of the two, which for a merge commit's parent is the parent.)
 The Reproducibility workflow runs this after its builds. For each image it
 compares the PR head's build (the snapshot repro-<image>-a in DIR, written by
 scripts/repro/snapshot.sh) with main's newest build of that image in the
-image-digests ledger (FILE, ledger.jsonl; see scripts/release-ledger.py), and
+image-digests ledger (FILE, ledger.jsonl; see scripts/release/ledger.py), and
 says what a merge would do: change the image or not, through which input
-classes (scripts/release-inputs.py over release/inputs.toml), and whether it
+classes (scripts/release/inputs.py over release/inputs.toml), and whether it
 will release. A Markdown table goes to --summary, and the same as JSON to
 stdout.
 
@@ -51,16 +51,16 @@ from pathlib import Path
 
 LABEL = "image-change-expected"
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parent / "release"))
 
 from release_common import git, is_ancestor, load, read_snapshot, rev  # noqa: E402
 
-release_inputs = load("release_inputs", HERE.parent / "release-inputs.py")
-release_ledger = load("release_ledger", HERE.parent / "release-ledger.py")
+release_inputs = load("release_inputs", HERE.parent / "release" / "inputs.py")
+release_ledger = load("release_ledger", HERE.parent / "release" / "ledger.py")
 
 
 def read_ledger(path: Path) -> list[dict]:
-    """The ledger's entries. An empty file (release-ledger.py fetch's answer
+    """The ledger's entries. An empty file (scripts/release/ledger.py fetch's answer
     before the first release) is an empty ledger; a missing one is an error."""
     return release_ledger.parse_ledger(path.read_text(encoding="utf-8"), str(path))
 
@@ -156,7 +156,7 @@ def judge(
         return out
     if not vhd:
         # Same bytes but a different content digest: the digest itself changed
-        # (scripts/image-digest.sh), not the image.
+        # (scripts/build/image-digest.sh), not the image.
         out["outcome"] = "unchanged"
         out["message"] = f"{image}'s .vhd is the same as main's build, but its content digest isn't: the digest changed"
         return out
@@ -266,7 +266,7 @@ def main() -> int:
         "--ledger",
         type=Path,
         required=True,
-        help="ledger.jsonl, from release-ledger.py fetch (empty before the first release)",
+        help="ledger.jsonl, from scripts/release/ledger.py fetch (empty before the first release)",
     )
     p.add_argument("--labelled", action="store_true", help=f"the PR has the {LABEL} label")
     p.add_argument("--no-enforce", action="store_true", help="never exit 1 (no PR to label)")

@@ -2,10 +2,10 @@ name: Reproducibility
 
 # Builds each image twice, on two runners, from the same commit, and fails
 # when the two VHDs aren't byte for byte identical, or when their content
-# digests differ (scripts/image-digest.sh): the partition table, disk IDs,
+# digests differ (scripts/build/image-digest.sh): the partition table, disk IDs,
 # boot sectors, and every path in every filesystem with its content, metadata
 # and mtime. The report lists each difference, down to the path. One build of
-# each image is also booted (scripts/boot-test.sh). See scripts/repro/.
+# each image is also booted (scripts/repro/boot-test.sh). See scripts/repro/.
 #
 # It runs on every pull request, so that its result can be a required check:
 # a workflow left out by a paths filter never reports, and a required check
@@ -15,7 +15,7 @@ name: Reproducibility
 # mark required (the per-image jobs' names vary with the matrix).
 #
 # A stale lockfile fails the check at once, without building: one whose seal
-# (its last line, see scripts/rpm-lock.py sealed) no longer matches, as when
+# (its last line, see scripts/build/rpm-lock.py sealed) no longer matches, as when
 # Renovate bumps a repository's revision. RPM lock then rewrites it and
 # pushes a lock commit, and this workflow runs in full on that. Building the
 # stale head would only repeat that work, from packages nobody will merge.
@@ -64,7 +64,7 @@ jobs:
           fetch-depth: 0
 
       # Whether the PR changes anything that goes into an image, by the class
-      # table in release/inputs.toml (scripts/release-inputs.py): any class
+      # table in release/inputs.toml (scripts/release/inputs.py): any class
       # but Not an input, or this check's own machinery (the table's
       # reproducibility_check paths). The classes go to the step summary. A
       # manual run always builds.
@@ -79,7 +79,7 @@ jobs:
             echo "build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          python3 scripts/release-inputs.py classify --merge-base --summary "$GITHUB_STEP_SUMMARY" \
+          python3 scripts/release/inputs.py classify --merge-base --summary "$GITHUB_STEP_SUMMARY" \
             "${BASE_SHA}" "${HEAD_SHA}" >"${RUNNER_TEMP}/classes.json"
           jq -r '.paths[] | "  \(.path): \(.classes | join(", ")) (\(.images | join(", ")))"' "${RUNNER_TEMP}/classes.json"
           build="$(jq -r '.reproducibility_check' "${RUNNER_TEMP}/classes.json")"
@@ -100,7 +100,7 @@ jobs:
           for lock in rpms/*.lock; do
             images+=("$(basename "${lock}" .lock)")
           done
-          if python3 scripts/rpm-lock.py sealed "${images[@]}"; then
+          if python3 scripts/build/rpm-lock.py sealed "${images[@]}"; then
             echo "stale=false" >> "$GITHUB_OUTPUT"
           else
             echo "stale=true" >> "$GITHUB_OUTPUT"
@@ -134,7 +134,7 @@ jobs:
         with:
           image: ${{ matrix.image }}
 
-      # scripts/finalize.sh writes the content digest.
+      # scripts/build/finalize.sh writes the content digest.
       - name: Build
         id: build
         env:
@@ -150,7 +150,7 @@ jobs:
           BUILD_DIR: ${{ steps.build.outputs.dir }}
         run: |
           vhds=("${BUILD_DIR}"/*.vhd)
-          scripts/boot-test.sh "${vhds[0]}"
+          scripts/repro/boot-test.sh "${vhds[0]}"
 
       # The content digest with its manifests, the build evidence and the
       # files' digests: a few tens of MB, where the image is GBs. The runner's
@@ -245,7 +245,7 @@ jobs:
           path: ${{ runner.temp }}/snapshots
 
       # ledger.jsonl on the orphan branch image-digests
-      # (scripts/release-ledger.py). Before the first release writes it, the
+      # (scripts/release/ledger.py). Before the first release writes it, the
       # branch doesn't exist, the ledger is empty and every image's outcome
       # is unknown. Any other failure to read it fails the job.
       - name: Fetch the ledger
@@ -254,7 +254,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           ledger="${RUNNER_TEMP}/ledger.jsonl"
-          python3 scripts/release-ledger.py fetch "${ledger}"
+          python3 scripts/release/ledger.py fetch "${ledger}"
           if [[ ! -s "${ledger}" ]]; then
             echo "::warning::There's no image-digests ledger yet; nothing to compare with"
           fi

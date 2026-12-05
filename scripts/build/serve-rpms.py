@@ -5,7 +5,7 @@ Usage: serve-rpms.py <dir> <port file>
 Binds 127.0.0.1 on a free port and writes the port to <port file> once it
 listens. QEMU's user networking maps the guest's 10.0.2.2 to the host's
 127.0.0.1, so the installer reaches it at http://10.0.2.2:<port>/. Runs until
-killed. build.sh starts it for the locked repositories (scripts/rpm-lock.py
+killed. build.sh starts it for the locked repositories (scripts/build/rpm-lock.py
 fetch).
 """
 

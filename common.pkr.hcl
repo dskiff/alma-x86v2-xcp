@@ -28,7 +28,7 @@ variable "release" {
   description = "Release version recorded in the build evidence (build_info.yaml), such as v0.20261207.0. The release workflow sets it; local builds keep dev."
 
   validation {
-    # v0.<UTC date>.<patch>, optionally -pre.<n>: see scripts/release-version.sh.
+    # v0.<UTC date>.<patch>, optionally -pre.<n>: see scripts/release/version.sh.
     condition     = can(regex("^(dev|v0\\.[1-9][0-9]{7}\\.(0|[1-9][0-9]*)(-pre\\.(0|[1-9][0-9]*))?)$", var.release))
     error_message = "The release variable must be dev or a release version such as v0.20261207.0 or v0.20261207.1-pre.0."
   }
@@ -36,7 +36,7 @@ variable "release" {
 
 variable "build_ssh_public_key" {
   type        = string
-  description = "Public half of the throwaway key Packer logs in with. build.sh generates one per build and gives Packer the private half through an ssh-agent; scripts/seal.sh removes the key from the image."
+  description = "Public half of the throwaway key Packer logs in with. build.sh generates one per build and gives Packer the private half through an ssh-agent; scripts/guest/seal.sh removes the key from the image."
 
   validation {
     # The kickstart embeds the key in a single-quoted string on one line, so
@@ -50,7 +50,7 @@ variable "build_ssh_public_key" {
 variable "rpm_repo_url" {
   type        = string
   default     = ""
-  description = "Where the installer gets packages. build.sh sets it to the repository it serves of the locked packages (rpms/<image>.lock, see scripts/rpm-lock.py). Empty (RPM_LOCK=0 ./build.sh) installs from the floating repositories in rpms/<image>.repos instead, which is how the lockfile is made."
+  description = "Where the installer gets packages. build.sh sets it to the repository it serves of the locked packages (rpms/<image>.lock, see scripts/build/rpm-lock.py). Empty (RPM_LOCK=0 ./build.sh) installs from the floating repositories in rpms/<image>.repos instead, which is how the lockfile is made."
   validation {
     condition     = var.rpm_repo_url == "" || can(regex("^http://10\\.0\\.2\\.2:[0-9]+$", var.rpm_repo_url))
     error_message = "The rpm_repo_url variable must be empty or http://10.0.2.2:<port>. Use ./build.sh, which sets it."
@@ -63,7 +63,7 @@ variable "rpm_repo_url" {
 variable "accelerator" {
   type        = string
   default     = "tcg"
-  description = "QEMU accelerator. tcg emulates the CPU in software, which works anywhere (macOS can't run x86 guests otherwise). kvm is far faster on x86 Linux hosts; the guest still sees an Ivy Bridge CPU, but see scripts/check-guest-agent.sh for what it doesn't catch."
+  description = "QEMU accelerator. tcg emulates the CPU in software, which works anywhere (macOS can't run x86 guests otherwise). kvm is far faster on x86 Linux hosts; the guest still sees an Ivy Bridge CPU, but see scripts/guest/check-guest-agent.sh for what it doesn't catch."
 }
 
 variable "cpus" {
@@ -85,7 +85,7 @@ locals {
   # an existing one, and parallel builds must not share one.
   build_id = "${var.git_hash}_${local.timestamp}"
 
-  # The kickstarts' authorized_keys line for the build key. scripts/seal.sh
+  # The kickstarts' authorized_keys line for the build key. scripts/guest/seal.sh
   # removes the key, but a build that stops before it runs (packer build
   # -on-error=abort or ask) leaves a disk that still lists it. These options
   # limit where that disk accepts the key: only from 10.0.2.2, the address

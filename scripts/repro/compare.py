@@ -5,7 +5,7 @@ Usage: compare.py [--summary FILE] <snapshot A> <snapshot B>
 
 The snapshots are scripts/repro/snapshot.sh's output directories. The
 report (Markdown) goes to stdout. It exits 1 when the two builds' VHDs
-differ, byte for byte or in their content digests (scripts/image-digest.sh),
+differ, byte for byte or in their content digests (scripts/build/image-digest.sh),
 and says what differs in one line on stderr; 0 when both match. The content
 digest says which part of the image differs; the VHD's bytes are what a
 release publishes.
@@ -30,7 +30,7 @@ import traceback
 from collections import Counter
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "release"))
 
 import release_common  # noqa: E402
 from release_common import read_sums  # noqa: E402

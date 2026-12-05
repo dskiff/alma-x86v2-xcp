@@ -1,4 +1,4 @@
-"""Tests for scripts/release_common.py.
+"""Tests for scripts/release/release_common.py.
 
 Run: python3 -m unittest discover -s scripts/tests
 """
@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 import release_common as common  # noqa: E402
 
 A, B = "a" * 64, "b" * 64

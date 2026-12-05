@@ -5,21 +5,21 @@ The ledger is ledger.jsonl on the orphan branch image-digests, one JSON object
 per line, only ever appended to. Each entry records one image built from one
 commit: its .vhd's SHA-256 and content digest, what built it (a release, or a
 check build) and on what runner. The release check attributes an image's
-change since a release commit by commit from it (scripts/release-check.py):
+change since a release commit by commit from it (scripts/release/check.py):
 a commit whose first build left the image as it was needs nothing. So the
 ledger bears on what releases, and only the release App may append to it
 (rulesets), never rewrite it.
 
 Usage:
-  release-ledger.py from-release --tag TAG --commit SHA RELEASE_JSON > entries.jsonl
-      One entry per image of a published release (scripts/release-json.py).
+  ledger.py from-release --tag TAG --commit SHA RELEASE_JSON > entries.jsonl
+      One entry per image of a published release (scripts/release/metadata.py).
       Fails unless the release is that tag, of that commit.
-  release-ledger.py fetch OUT
+  ledger.py fetch OUT
       Writes the ledger as it is on GitHub to OUT, byte for byte. Before the
       first release creates the branch, the ledger is empty: OUT is an empty
       file. Any other failure to read it fails, including a repository the
       token can't see. Needs contents: read and GH_REPO.
-  release-ledger.py append ENTRIES
+  ledger.py append ENTRIES
       Appends the entries to the ledger on GitHub, creating the branch the
       first time. Needs contents: write and GH_REPO (owner/name).
 
@@ -69,7 +69,7 @@ README = """\
 
 The ledger of every build of this repository's images on main, by commit:
 `ledger.jsonl`, one JSON object per line, append-only. The release workflow
-appends to it; see `scripts/release-ledger.py` on main for the format.
+appends to it; see `scripts/release/ledger.py` on main for the format.
 
 This branch shares no history with main. Don't merge it, rebase it or push to
 it by hand.
@@ -79,7 +79,7 @@ SHA1 = re.compile(r"^[0-9a-f]{40}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 SOURCES = ("release", "check")
 # Only full releases are recorded; a check build has no tag. The same pattern
-# as scripts/release-version.sh's, which owns the tag scheme;
+# as scripts/release/version.sh's, which owns the tag scheme;
 # tests/test_release_version.py checks the two agree.
 RELEASE_TAG = re.compile(r"^v0\.[1-9][0-9]{7}\.(0|[1-9][0-9]*)$")
 RUN_URL = re.compile(r"^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+$")

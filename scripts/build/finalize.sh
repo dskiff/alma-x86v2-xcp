@@ -5,20 +5,20 @@
 # 0. In a locked build, checks that the packages the build installed are
 #    exactly the lockfile's.
 # 1. Converts the disk to a raw file.
-# 2. Runs scripts/finalize-disk.sh on it, which removes what the VM wrote
+# 2. Runs scripts/build/finalize-disk.sh on it, which removes what the VM wrote
 #    while it shut down, clamps timestamps, rebuilds each XFS filesystem so
 #    that the VHD's bytes are the same on every build, and writes the content
-#    digest to <build dir>/content-digest/ (scripts/image-digest.sh). That
+#    digest to <build dir>/content-digest/ (scripts/build/image-digest.sh). That
 #    needs Linux, root (or passwordless sudo), LVM and mkfs.xfs 6.18 or
 #    later. On other hosts it is skipped with a warning; such a VHD works the
 #    same but isn't reproducible. CI and release builds set
 #    FINALIZE_REQUIRE_NORMALIZE=1, which makes skipping an error.
 # 3. Converts the raw file to <build dir>/<build dir name>.vhd, with a fixed
-#    VHD footer (scripts/vhd-footer.py), checks the VHD holds the same disk
+#    VHD footer (scripts/build/vhd-footer.py), checks the VHD holds the same disk
 #    (so the content digest is the VHD's), and writes SHA256SUMS.
 #
 # The timestamp everything is clamped to is the newest package's build time,
-# from the build evidence (scripts/collect-evidence.sh).
+# from the build evidence (scripts/guest/collect-evidence.sh).
 
 set -eux -o pipefail
 
@@ -45,8 +45,8 @@ epoch=$(<"${epoch_file}")
 }
 
 # A locked build must have installed exactly its lockfile's packages, whatever
-# installed them (scripts/rpm-lock.py check): the image's, and those the build
-# removed again (scripts/remove-scan-tools.sh).
+# installed them (scripts/build/rpm-lock.py check): the image's, and those the build
+# removed again (scripts/guest/remove-scan-tools.sh).
 if grep -qx 'rpms: "locked"' "${dir}/build-evidence/build_info.yaml"; then
   python3 "${here}/rpm-lock.py" check "${image}" \
     "${dir}/build-evidence/packages.txt" "${dir}/build-evidence/build-only-packages.txt"
@@ -68,7 +68,7 @@ if [[ "$(uname -s)" != Linux ]]; then
 elif ! as_root true 2>/dev/null; then
   cant_normalize="needs root or passwordless sudo"
 else
-  # mkfs.xfs -p file=<dir>, for scripts/repack-xfs.sh.
+  # mkfs.xfs -p file=<dir>, for scripts/build/repack-xfs.sh.
   xfs_version=$(as_root mkfs.xfs -V 2>/dev/null | sed -nE 's/^mkfs\.xfs version ([0-9]+)\.([0-9]+).*/\1 \2/p' || true)
   read -r xfs_major xfs_minor <<<"${xfs_version:-0 0}"
   if ((xfs_major < 6 || (xfs_major == 6 && xfs_minor < 18))); then

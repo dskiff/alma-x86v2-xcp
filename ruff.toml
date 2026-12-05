@@ -1,4 +1,4 @@
-# Lint and format settings for scripts/*.py (CI's Validate job runs ruff).
+# Lint and format settings for scripts/**/*.py (CI's Validate job runs ruff).
 # The scripts run on the build host and in CI, with the host's python3.
 line-length = 120
 target-version = "py39"

@@ -2,18 +2,18 @@
 # Normalize, repack and digest a finished build's raw disk, attached once.
 # Usage: sudo finalize-disk.sh <disk.raw> <epoch> <out dir>     (<out dir> new)
 #
-# scripts/finalize.sh runs this between converting Packer's disk to raw and
-# converting the raw disk to the VHD. With the disk attached (scripts/disk.sh)
+# scripts/build/finalize.sh runs this between converting Packer's disk to raw and
+# converting the raw disk to the VHD. With the disk attached (scripts/build/disk.sh)
 # for the whole run, it:
 # 1. removes what the VM wrote while it shut down and clamps timestamps to
-#    <epoch> (scripts/normalize.sh)
-# 2. computes the disk's content digest (scripts/image-digest.sh)
+#    <epoch> (scripts/build/normalize.sh)
+# 2. computes the disk's content digest (scripts/build/image-digest.sh)
 # 3. rebuilds each XFS filesystem so that its bytes are the same on every
-#    build (scripts/repack-xfs.sh)
+#    build (scripts/build/repack-xfs.sh)
 # 4. computes the content digest again, into <out dir>, and fails unless it
 #    is step 2's: repacking must change nothing a VM sees
 # 5. deactivates the volume group and fixes the LVM metadata's commit stamps
-#    (scripts/lvm-metadata.py). The content digest doesn't cover those
+#    (scripts/build/lvm-metadata.py). The content digest doesn't cover those
 #    stamps, so <out dir> holds the finished disk's digest too.
 
 set -eux -o pipefail
@@ -27,7 +27,7 @@ epoch=$2
 out=$3
 here=$(cd "$(dirname "$0")" && pwd)
 
-# shellcheck source=scripts/disk.sh
+# shellcheck source=scripts/build/disk.sh
 source "${here}/disk.sh"
 
 pre=$(mktemp -d)

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Find or create the draft release this run of the release workflow builds into,
 # and output its tag.
-# Usage: release-draft.sh
+# Usage: draft.sh
 #
 # Environment:
 #   GH_REPO            the repository
@@ -37,7 +37,7 @@
 #     ID, with whatever images it holds. Its tag stays: that version stays
 #     used.
 #
-# Otherwise this tags SHA with the next version (release-version.sh), which
+# Otherwise this tags SHA with the next version (version.sh), which
 # reserves it, and creates the draft. When either fails it tries the next
 # version, a few times: GitHub won't reuse the tag name of a deleted immutable
 # release, no longer lists it, and may refuse it at either step. A tag whose
@@ -60,7 +60,7 @@ if [[ -z "${GH_TOKEN:-}" || -z "${TAG_TOKEN:-}" ]]; then
 fi
 set -x
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 : "${GH_REPO:?}" "${DATE:?}" "${PRERELEASE:?}" "${SHA:?}" "${RUN_URL:?}"
 if [[ ! "${DATE}" =~ ^[1-9][0-9]{7}$ || ! "${PRERELEASE}" =~ ^(true|false)$ ]]; then
@@ -132,7 +132,7 @@ fi
 if [[ "${PRERELEASE}" == false ]]; then
   latest=$(gh api --paginate "repos/${GH_REPO}/releases?per_page=100" \
     --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' |
-    scripts/release-version.sh latest)
+    scripts/release/version.sh latest)
   if [[ "${latest}" != "${base}" ]]; then
     echo "::error::${latest} was published after this run planned against ${base:-no release}; start a new run rather than re-running this one"
     exit 1
@@ -167,7 +167,7 @@ taken=$(
   done
 )
 for _ in 1 2 3; do
-  version=$(scripts/release-version.sh "${DATE}" "${PRERELEASE}" <<<"${taken}")
+  version=$(scripts/release/version.sh "${DATE}" "${PRERELEASE}" <<<"${taken}")
   taken+=$'\n'"${version}"
   tag="${prefix}${version}"
 

@@ -1,4 +1,4 @@
-# The exact packages alma9 is built from. Written by scripts/rpm-lock.py
+# The exact packages alma9 is built from. Written by scripts/build/rpm-lock.py
 # lock: don't edit by hand. Renovate bumps a repository's revision when its
 # metadata changes, and .github/workflows/rpm-lock.yml then rewrites this file.
 #
@@ -11,7 +11,7 @@
 repo baseos https://repo.almalinux.org/almalinux/9/BaseOS/x86_64/os/ 1796292177
 repo appstream https://repo.almalinux.org/almalinux/9/AppStream/x86_64/os/ 1796389098
 repo crb https://repo.almalinux.org/almalinux/9/CRB/x86_64/os/ 1796377169
-repo epel https://dl.fedoraproject.org/pub/epel/9/Everything/x86_64/ 1796350360
+repo epel https://dl.fedoraproject.org/pub/epel/9/Everything/x86_64/ 1796432049
 comps baseos repodata/f74e57c4e5ee833a2363573d34d74df811eef9470325f22db45fd4596baf22ec-comps.xml f74e57c4e5ee833a2363573d34d74df811eef9470325f22db45fd4596baf22ec
 comps appstream repodata/b750656791b1f3f9c857dafa47be1e28c5b0c0673255a0ffcfede303f4fed599-comps.xml b750656791b1f3f9c857dafa47be1e28c5b0c0673255a0ffcfede303f4fed599
 comps crb repodata/9727b62e8c6213634d0e831f524b41138f79bcf5c3223ed2a3694bcd328d471b-comps.xml 9727b62e8c6213634d0e831f524b41138f79bcf5c3223ed2a3694bcd328d471b
@@ -354,4 +354,4 @@ rpm baseos Packages/xz-libs-5.2.5-8.el9_9.1.x86_64.rpm ae121db95242bdb889ea6a6d1
 rpm baseos Packages/yum-4.14.0-37.el9.alma.1.noarch.rpm 98d6a8ca3bbf163d88137ca26ec53334eeba17cb3d819a47b6c649636f64279e 91031
 rpm baseos Packages/zlib-1.2.11-40.el9.x86_64.rpm 90d7d5d145c6d397645ffefdff40e3d2783e3bf3bfa7b6c1f089c2cad81a3191 92314
 rpm baseos Packages/zstd-1.5.5-1.el9.x86_64.rpm 8274cf9a4d70a83829a2e0db80b91fe42bc1fba8d0fc0325463cd90c952350cc 472855
-# Seal: 51d0b11480039a3801524b78dfadfb42db14f413ff5870f0f3a86d0a4d034ac0
+# Seal: 40aa99935516db6b6627b6cb8ef01ad94e6b57a012ce7effb5e7ea689f90bc98

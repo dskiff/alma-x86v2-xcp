@@ -132,7 +132,7 @@ jobs:
       # Every tracked file must be in exactly one entry of the class table
       # (release/inputs.toml), so a new file gets a class on purpose.
       - name: Class table
-        run: python3 scripts/release-inputs.py check
+        run: python3 scripts/release/inputs.py check
 
       - name: Python tests
         run: python3 -m unittest discover -s scripts/tests -v

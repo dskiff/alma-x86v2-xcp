@@ -5,31 +5,31 @@ The Release check workflow (.github/workflows/release-check.yml) builds each
 image from main's head and compares it with the latest full release. This
 script does everything after the builds:
 
-  release-check.py commits [--no-github] BASE HEAD > commits.json
+  check.py commits [--no-github] BASE HEAD > commits.json
       Main's commits since the release (first parent, oldest first), each
       with the images whose Build tooling it changed and its pull requests'
       labels (GitHub's API, through gh). The label rule reads it.
 
-  release-check.py failures --run-id ID > failures.json
+  check.py failures --run-id ID > failures.json
       This run's failed jobs and steps, and the known causes their logs show
       (a locked RPM gone upstream, the ISO gone, no /dev/kvm). Through gh.
 
-  release-check.py open-issue LABEL
+  check.py open-issue LABEL
       The number of the oldest open issue with the label, or nothing.
 
-  release-check.py decide --base-dir DIR --base-tag TAG --base-commit SHA --head SHA
-                          --commits FILE --snapshots DIR --ledger FILE
-                          --failures FILE --run-url URL --summary FILE
-                          [--release-rebuild DIR] [--drift-open N]
-                          [--approve REASON] > outcome.json
+  check.py decide --base-dir DIR --base-tag TAG --base-commit SHA --head SHA
+                  --commits FILE --snapshots DIR --ledger FILE
+                  --failures FILE --run-url URL --summary FILE
+                  [--release-rebuild DIR] [--drift-open N]
+                  [--approve REASON] > outcome.json
       The verdict for each image, the run's outcome, the alerts to raise and
       to clear, and when it releases, the reasons for the release notes.
 
-  release-check.py alert OUTCOME_JSON
+  check.py alert OUTCOME_JSON
       Opens, comments on, or clears the GitHub issues the outcome calls for:
       one open issue per label (drift, release-held, build-broken).
 
-  release-check.py ledger-entries --snapshots DIR --commit SHA --run-url URL > entries.jsonl
+  check.py ledger-entries --snapshots DIR --commit SHA --run-url URL > entries.jsonl
       The image-digests ledger entries for this run's finished builds.
 
 An image's change is attributed commit by commit, from the image-digests
@@ -173,9 +173,9 @@ MAX_PATHS = 15
 SERIAL = re.compile(r"^\S+ serial\| ")  # scripts/repro/watch-install.sh's copy of the guest console
 
 
-release_inputs = load("release_inputs", HERE / "release-inputs.py")
-release_json = load("release_json", HERE / "release-json.py")
-release_ledger = load("release_ledger", HERE / "release-ledger.py")
+release_inputs = load("release_inputs", HERE / "inputs.py")
+release_json = load("release_json", HERE / "metadata.py")
+release_ledger = load("release_ledger", HERE / "ledger.py")
 
 # A failure here is the check's own error (exit 2), not a verdict.
 release_common.FAIL_STATUS = 2
@@ -651,7 +651,7 @@ def decide(images: list[dict], *, drift_open: int | None, approve: str | None) -
 
 
 def release_reasons(run: dict, images: list[dict]) -> list[str]:
-    """Why the release happens, one line each, for its notes (release-notes.sh's reasons.txt)."""
+    """Why the release happens, one line each, for its notes (notes.sh's reasons.txt)."""
     return [run["message"]] + [i["message"] for i in images]
 
 
@@ -979,10 +979,10 @@ def main() -> int:
     x.add_argument("--base-tag", required=True)
     x.add_argument("--base-commit", required=True)
     x.add_argument("--head", required=True)
-    x.add_argument("--commits", type=Path, required=True, help="release-check.py commits BASE HEAD")
+    x.add_argument("--commits", type=Path, required=True, help="check.py commits BASE HEAD")
     x.add_argument("--snapshots", type=Path, required=True, help="directory with check-<image> snapshots")
     x.add_argument("--release-rebuild", type=Path, help="directory with the daily rebuild-<image> snapshots")
-    x.add_argument("--failures", type=Path, required=True, help="release-check.py failures")
+    x.add_argument("--failures", type=Path, required=True, help="check.py failures")
     x.add_argument(
         "--ledger", type=Path, required=True, help="ledger.jsonl: the builds of main's commits since the release"
     )

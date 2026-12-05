@@ -20,7 +20,7 @@ INITIAL_CRC = 0xF597A6CF
 
 
 def lvm_crc(data: bytes) -> int:
-    # As in scripts/lvm-metadata.py.
+    # As in scripts/build/lvm-metadata.py.
     return (~zlib.crc32(data, ~INITIAL_CRC & 0xFFFFFFFF)) & 0xFFFFFFFF
 
 

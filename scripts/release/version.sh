@@ -2,9 +2,9 @@
 # The release tag scheme: what a release tag looks like, and the next one.
 #
 # Usage:
-#   release-version.sh <YYYYMMDD> <true|false (pre-release)> < taken-tags
-#   release-version.sh check <tag>
-#   release-version.sh latest < lines
+#   version.sh <YYYYMMDD> <true|false (pre-release)> < taken-tags
+#   version.sh check <tag>
+#   version.sh latest < lines
 #
 # The first prints the next release version for a UTC date, given the tags
 # already taken. check says whether tag is a release's tag: it prints
@@ -17,7 +17,7 @@
 # This file owns the pattern. The scripts and workflows call check or latest
 # rather than keep their own copy, except where they can't run it; those
 # copies are checked against this file by scripts/tests/test_release_version.py:
-#   - scripts/release-ledger.py RELEASE_TAG (Python: validates ledger entries)
+#   - scripts/release/ledger.py RELEASE_TAG (Python: validates ledger entries)
 #   - common.pkr.hcl, variable "release" (Packer's own validation, of a
 #     version: the tag less pre/)
 #
