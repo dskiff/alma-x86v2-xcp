@@ -106,7 +106,14 @@ floating repositories (`RPM_LOCK=0 ./build.sh`), writes the packages it
 installed into the lockfile (`scripts/rpm-lock.py lock`), and pushes the
 lockfile to the PR. Reproducibility then builds each image twice from the
 new lockfile, on the lock commit, so a lockfile that doesn't build fails
-there. Merging that PR is what moves the images to newer packages. The
+there. Merging that PR is what moves the images to newer packages, and
+Renovate turns on GitHub's auto-merge for it, so it merges once main's
+required checks pass on its head: never on Renovate's own commit, whose
+broken seal fails Reproducibility at once (below), only on the lock commit
+once it builds byte-identically. `renovate.json` lists the App's bot in
+`gitIgnoredAuthors`, so Renovate still treats the PR as its own after the
+lock commit: when main moves ahead or a newer revision appears, it rebuilds
+the branch from main (dropping the lock commit), and RPM lock relocks it. The
 workflow also runs on a PR that changes what a build installs (the templates,
 the kickstarts or the CIS scan), so a new package lands in the lockfile with
 the change that needs it. That list of inputs is written three times (the

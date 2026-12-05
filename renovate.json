@@ -96,15 +96,21 @@
       "packageNameTemplate": "{{{currentDigest}}}"
     }
   ],
+  "gitIgnoredAuthors": [
+    "364542897+dskiff-alma-x86v2-xcp-rpm-lock[bot]@users.noreply.github.com"
+  ],
   "packageRules": [
     {
-      "description": "One PR for every RPM repository change, since the lockfiles are rewritten whole. A revision is a single number that grows by thousands between metadata updates, so loose versioning reads every bump as a major increment of thousands; maxMajorIncrement 0 stops Renovate's default limit of 500 from silently dropping them all.",
+      "description": "One PR for every RPM repository change, since the lockfiles are rewritten whole. A revision is a single number that grows by thousands between metadata updates, so loose versioning reads every bump as a major increment of thousands; maxMajorIncrement 0 stops Renovate's default limit of 500 from silently dropping them all. Automerged with GitHub's auto-merge, which waits for main's required checks: Reproducible fails at once on Renovate's own commit (its lockfile seal is broken), so the PR can only merge once RPM lock's commit has relocked it and that head builds byte-identically twice.",
       "matchDatasources": [
         "custom.rpm-repomd"
       ],
       "groupName": "RPM repositories",
       "separateMajorMinor": false,
-      "maxMajorIncrement": 0
+      "maxMajorIncrement": 0,
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
     }
   ]
 }
