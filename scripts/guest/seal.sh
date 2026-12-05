@@ -111,7 +111,7 @@ ls /boot/loader/entries
 # Anaconda copies that into the installed system's kernel command line; for
 # a serial console it also makes GRUB itself use the serial port. Remove both
 # only now, so that this build's own boot, and its shutdown after this
-# script, are still in serial.log. scripts/boot-test.sh checks that a clone
+# script, are still in serial.log. scripts/repro/boot-test.sh checks that a clone
 # boots without it.
 cmdline_files=(/etc/default/grub /boot/loader/entries/*.conf)
 # kernel-install reads this, where it exists, for the kernels a clone
@@ -142,7 +142,7 @@ done
 # Trim each filesystem by path, not with -a: -a skips a disk that doesn't
 # advertise discard with no error, so it can trim nothing and exit 0.
 # Every filesystem in the kickstart is XFS.
-# On a host that can repack (scripts/repack-xfs.sh), deleted files never reach
+# On a host that can repack (scripts/build/repack-xfs.sh), deleted files never reach
 # the VHD: each filesystem is rebuilt from its files on a discarded device.
 # Elsewhere the VHD is the trimmed disk, and a trim can't free part of a 64 KiB
 # qcow2 cluster, so a small deleted file that shares a cluster with live data

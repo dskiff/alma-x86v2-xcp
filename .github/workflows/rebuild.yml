@@ -76,7 +76,7 @@ jobs:
       # the pre/ a pre-release's tag starts with.
       version: ${{ steps.release.outputs.version }}
     steps:
-      # This workflow's commit, for scripts/release-version.sh (the tag scheme).
+      # This workflow's commit, for scripts/release/version.sh (the tag scheme).
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
@@ -93,7 +93,7 @@ jobs:
           fi
           # Full releases are tagged v0.YYYYMMDD.N, pre-releases
           # pre/v0.YYYYMMDD.N-pre.M.
-          if ! parsed="$(scripts/release-version.sh check "${TAG}")"; then
+          if ! parsed="$(scripts/release/version.sh check "${TAG}")"; then
             echo "::error::'${TAG}' isn't a release tag (v0.YYYYMMDD.N, or pre/v0.YYYYMMDD.N-pre.M)"
             exit 1
           fi
@@ -109,7 +109,7 @@ jobs:
           echo "version=${TAG#pre/}" >> "$GITHUB_OUTPUT"
 
   rebuild:
-    # scripts/release-check.py's failures parses this name (job_kind).
+    # scripts/release/check.py's failures parses this name (job_kind).
     name: Rebuild ${{ matrix.image }}
     needs: release
     runs-on: ubuntu-26.04

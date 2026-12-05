@@ -1,4 +1,4 @@
-"""Tests for scripts/release-check.py.
+"""Tests for scripts/release/check.py.
 
 Run: python3 -m unittest discover -s scripts/tests
 """
@@ -21,9 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_release_inputs import Repo  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "scripts" / "release-check.py"
+SCRIPT = ROOT / "scripts" / "release" / "check.py"
 
-sys.path.insert(0, str(ROOT / "scripts"))  # the scripts import release_common
+sys.path.insert(0, str(ROOT / "scripts" / "release"))  # the scripts import release_common
 spec = importlib.util.spec_from_file_location("release_check", SCRIPT)
 rc = importlib.util.module_from_spec(spec)
 sys.modules["release_check"] = rc
@@ -524,7 +524,7 @@ def result(head: str = SHA1, message: str = "alma9 drifted", details: list | Non
 
 
 class FakeGitHub:
-    """Issues and labels in memory, behind release-check.py's gh helpers."""
+    """Issues and labels in memory, behind scripts/release/check.py's gh helpers."""
 
     def __init__(self):
         self.issues: dict[str, dict] = {}

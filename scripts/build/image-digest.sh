@@ -7,7 +7,7 @@
 # <disk image> is anything qemu-img reads: the build's .vhd, or a release's
 # .vhd once decompressed. It is read through a throwaway raw copy. It may
 # instead be a loop device that already holds the disk with vg0 active
-# (scripts/disk.sh), as scripts/finalize-disk.sh passes; the caller then
+# (scripts/build/disk.sh), as scripts/build/finalize-disk.sh passes; the caller then
 # holds disk.sh's lock. Two images have the same digest when they have:
 #   - the same partition table, the same bytes before the first partition
 #     (the MBR and GRUB's core image), the same unused first partition and
@@ -15,10 +15,10 @@
 #   - the same filesystem and LVM IDs, labels and LVM layout
 #   - in every filesystem, the same paths, with the same type, mode, owner,
 #     link count, size, content, link target, device number, extended
-#     attributes (SELinux labels among them) and mtime (scripts/manifest.py)
+#     attributes (SELinux labels among them) and mtime (scripts/build/manifest.py)
 # Where each filesystem put its files on the disk isn't part of it, so the
 # digest says what differs where two VHDs' bytes do. (Builds rebuild each
-# filesystem deterministically, scripts/repack-xfs.sh, so two builds of the
+# filesystem deterministically, scripts/build/repack-xfs.sh, so two builds of the
 # same commit have the same bytes too.)
 #
 # <out dir> gets:
@@ -54,7 +54,7 @@ fi
 mkdir -p "${out}/layout" "${out}/manifest"
 out=$(cd "${out}" && pwd)
 
-# shellcheck source=scripts/disk.sh
+# shellcheck source=scripts/build/disk.sh
 source "${here}/disk.sh"
 
 work=$(mktemp -d)

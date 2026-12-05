@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # No set line: it's sourced, so the sourcing script's flags apply.
 # Attach an image's raw disk to this host, with its volume group active.
-# Sourced, as root, by scripts/finalize-disk.sh and scripts/image-digest.sh.
+# Sourced, as root, by scripts/build/finalize-disk.sh and scripts/build/image-digest.sh.
 #
 #   disk_attach <disk.raw>   attach it; sets disk_loop (e.g. /dev/loop3)
 #   disk_deactivate          deactivate vg0, keeping the loop device

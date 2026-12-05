@@ -3,9 +3,9 @@
 # builds after upstream deletes its locked packages (EPEL keeps only the latest
 # build of each package; AlmaLinux moves old ones to vault at point releases).
 #
-# The cache is scripts/rpm-lock.py's own download cache ($RPM_CACHE): files
-# named by their SHA-256, so it can hold any lockfile's packages and a file's
-# name says what it must contain. This script comes from the workflow's
+# The cache is rpm-lock.py's own download cache ($RPM_CACHE): files named by
+# their SHA-256, so it can hold any lockfile's packages and a file's name says
+# what it must contain. This script comes from the workflow's
 # commit, not the checkout being built, and only reads the checkout's
 # lockfile.
 #
@@ -15,8 +15,8 @@
 #   rpm-cache.sh fill <cache dir> <image>
 #       Drop every cached file the lockfile doesn't list or whose content
 #       doesn't match its name, then download what's missing with the
-#       checkout's scripts/rpm-lock.py fetch. complete=true in $GITHUB_OUTPUT
-#       when every locked file is now cached; a failed download is a warning
+#       checkout's rpm-lock.py fetch. complete=true in $GITHUB_OUTPUT when
+#       every locked file is now cached; a failed download is a warning
 #       here, since the build's own fetch reports it where it fails the job.
 #
 # Run from the checkout being built.
@@ -90,9 +90,17 @@ case "${cmd}" in
 
     complete=true
     out="$(mktemp -d)"
+    # The checkout's own rpm-lock.py, wherever its tree keeps it: releases
+    # tagged before the scripts moved into directories (v0.20261204.3 and
+    # earlier) have it at scripts/rpm-lock.py, and rebuild.yml still
+    # rebuilds them.
+    rpm_lock=scripts/build/rpm-lock.py
+    if [[ ! -f "${rpm_lock}" ]]; then
+      rpm_lock=scripts/rpm-lock.py
+    fi
     # A stale lockfile (a Renovate bump, before RPM lock rewrites it) is
     # still cached: RPM lock's run on it mostly locks the same packages.
-    if ! RPM_LOCK_ALLOW_STALE=1 RPM_CACHE="${cache}" python3 scripts/rpm-lock.py fetch "${image}" "${out}/${image}"; then
+    if ! RPM_LOCK_ALLOW_STALE=1 RPM_CACHE="${cache}" python3 "${rpm_lock}" fetch "${image}" "${out}/${image}"; then
       echo "::warning::Couldn't fetch every package rpms/${image}.lock locks; the RPM cache won't be saved"
       complete=false
     fi

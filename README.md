@@ -68,7 +68,7 @@ scan report ships in the build evidence). Their are minor modifications to the
 profile and the resulting image is NOT CIS SL 1, as we also do not apply any
 manual actions. We just run autofixes via openscap. 
 
-We don't ship openscap (`scripts/remove-scan-tools.sh`). 
+We don't ship openscap (`scripts/guest/remove-scan-tools.sh`). 
 `oscap_results.txt` lists each rule's result, and a
 rule that ends in `error` should fail the build. 
 
@@ -86,7 +86,7 @@ XCP-ng, there have been issues with serial consoles significantly slowing boot.
 The build fails if a
 serial console ends up in the image, and the boot test fails if a clone
 writes to one. The build VM itself does use a serial console, for
-`serial.log` for debugging. `scripts/seal.sh` removes it.
+`serial.log` for debugging. `scripts/guest/seal.sh` removes it.
 
 ## package sources
 
@@ -103,7 +103,7 @@ build removed in `build-only-packages.txt`.
 Renovate opens a PR when a repository's metadata changes. On that PR, the RPM
 lock workflow (`.github/workflows/rpm-lock.yml`) builds each image from the
 floating repositories (`RPM_LOCK=0 ./build.sh`), writes the packages it
-installed into the lockfile (`scripts/rpm-lock.py lock`), and pushes the
+installed into the lockfile (`scripts/build/rpm-lock.py lock`), and pushes the
 lockfile to the PR. Reproducibility then builds each image twice from the
 new lockfile, on the lock commit, so a lockfile that doesn't build fails
 there. Merging that PR is what moves the images to newer packages, and
@@ -120,8 +120,8 @@ the change that needs it. That list of inputs is written three times (the
 workflow's path filter, its guard job, and the push workflow below), and
 `scripts/tests/test_lock_inputs.py` fails if the copies differ. Every locked
 build checks that it installed exactly its lockfile's packages, whatever
-installed them (`scripts/rpm-lock.py check` on both lists, run by
-`scripts/finalize.sh`).
+installed them (`scripts/build/rpm-lock.py check` on both lists, run by
+`scripts/build/finalize.sh`).
 
 The lockfile commit is made by a second workflow,
 `.github/workflows/rpm-lock-push.yml`, as a GitHub App rather than with the
@@ -141,10 +141,10 @@ named lock run's, for the same inputs; a lock that covered only some images
 builds again, so the failed image shows on the PR.
 
 Each lockfile ends with a seal: the SHA-256 of the rest of the file, written
-by `scripts/rpm-lock.py lock`. Renovate's bump changes only the repository
+by `scripts/build/rpm-lock.py lock`. Renovate's bump changes only the repository
 revisions, so it breaks the seal, and the lockfile is stale until RPM lock
 rewrites it. The Reproducibility check fails a head with a stale lockfile at
-once, without building (`scripts/rpm-lock.py sealed`): RPM lock's commit is
+once, without building (`scripts/build/rpm-lock.py sealed`): RPM lock's commit is
 about to replace it, and the builds run in full on that commit. A locked
 build refuses a stale lockfile too.
 
@@ -208,11 +208,11 @@ Fedora Project, builds those packages.
 
 Building the same commit twice gives the same `.vhd`, byte for byte: the same
 SHA-256, whenever and on whichever runner it's built. Packages come from the
-lockfiles; `scripts/normalize.sh` clamps every timestamp to the newest
+lockfiles; `scripts/build/normalize.sh` clamps every timestamp to the newest
 package's build time (file times, the RPM database's install times and
 `/etc/shadow`'s password-change days, which `useradd` and `systemd-sysusers`
 set to the day they ran) and removes what the VM wrote while it shut down; and
-`scripts/repack-xfs.sh` rebuilds each filesystem so its files land in the same
+`scripts/build/repack-xfs.sh` rebuilds each filesystem so its files land in the same
 place on the disk every time.
 
 What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
@@ -257,7 +257,7 @@ What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
   Nothing is rebuilt on a push. Drift is the daily run's to catch: it rebuilds
   the release's tag (the Rebuild release workflow), which has to give the
   published bytes, and builds main's head again, which has to match its first
-  build. `scripts/release-check.py` has the rules. Drift, a held release and
+  build. `scripts/release/check.py` has the rules. Drift, a held release and
   a broken build each keep a GitHub issue open, labelled `drift`,
   `release-held` and `build-broken`.
 
@@ -274,10 +274,21 @@ releases main as it is, or a pre-release from any other branch.
 
 `release/inputs.toml` sorts every file in the repo by what it can do to an
 image: packages, installer ISO, image definition, build tooling, or not an
-input. `scripts/release-inputs.py classify <tag>` says which of these changed
+input. `scripts/release/inputs.py classify <tag>` says which of these changed
 since a release, per image; CI fails if a tracked file isn't in the table.
-`scripts/release-inputs.py list` prints every tracked file with its classes
+`scripts/release/inputs.py list` prints every tracked file with its classes
 and the images it can affect, to see where a file falls.
+
+The scripts are grouped by that table, so a script's directory says what a
+change to it means:
+
+- `scripts/guest/`: run inside the VM by Packer (image definition).
+- `scripts/build/`: the host side of the build, from serving the locked
+  packages to the finished VHD (build tooling).
+- `scripts/repro/`: the Reproducibility workflow's machinery: snapshots,
+  comparisons, the boot test (not an input).
+- `scripts/release/`: the release check, the ledger, release.json and the
+  release's notes and tags (not an input).
 
 The build evidence isn't part of the image, and some of it differs on every
 build: `build_info.yaml` (the build's time and release), `anaconda-post.log`
@@ -288,10 +299,10 @@ output changes. The `.vhd` and `.content-digest` are what to compare.
 To check a release, decompress its `.vhd.zst` and compare `sha256sum` of the
 `.vhd` with the release notes and the `.SHA256SUMS` asset. To check a build of
 your own, compare its `.vhd`'s SHA-256 with the release's. Where they differ,
-`scripts/image-digest.sh <vhd> <dir>` computes the content digest, and its
+`scripts/build/image-digest.sh <vhd> <dir>` computes the content digest, and its
 manifests say which paths differ (`scripts/repro/compare.py` diffs two).
 
-Each release also has a `release.json` asset (`scripts/release-json.py`): the
+Each release also has a `release.json` asset (`scripts/release/metadata.py`): the
 commit and base release, the commits since the base, and for each image its
 digests, whether it changed since the base, and `runner`, the build runner's
 image version, kernel, CPU and QEMU, xfsprogs, LVM and Packer versions
@@ -299,7 +310,7 @@ image version, kernel, CPU and QEMU, xfsprogs, LVM and Packer versions
 When a rebuild differs, its runner is diffed against the release's. Every full
 release's digests, and every Release check build of main, are appended to
 `ledger.jsonl` on the `image-digests` branch, by commit
-(`scripts/release-ledger.py`).
+(`scripts/release/ledger.py`).
 
 Rulesets (see package sources, step 1) keep release tags and the ledger to a
 second GitHub App, the release App: only it can create a tag other than a
@@ -313,7 +324,7 @@ The release App's key is a secret of the `release` environment, which only
 `main` may use, and only three jobs ask for it: Release's draft job for a
 full release, which uses the App's token only to create the tag, and the
 ledger jobs of Release and Release check, which use it only to append, in a
-step of its own. `scripts/app-token.sh` mints a token for each job and
+step of its own. `scripts/release/app-token.sh` mints a token for each job and
 revokes it at the job's end. Listing, uploading and publishing releases use
 the workflow's token. Setting it up, once:
 

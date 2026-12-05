@@ -21,21 +21,21 @@ reference; this file is the short version for working in the repo.
   commits it to the PR branch as the rpm-lock GitHub App, so the PR's checks
   run on that commit. A PR with a stale seal fails Reproducible at once and
   waits for the lock commit.
-- Reproducibility comes from the lockfiles, `scripts/normalize.sh` (clamps
+- Reproducibility comes from the lockfiles, `scripts/build/normalize.sh` (clamps
   timestamps to the newest package's build time, removes shutdown writes) and
-  `scripts/repack-xfs.sh` (rebuilds each XFS so files land in the same place,
+  `scripts/build/repack-xfs.sh` (rebuilds each XFS so files land in the same place,
   and writes every log sector: XCP-ng may import onto storage it doesn't
   zero, so the boot test fills the VHD's unstored blocks with junk first).
   Byte-identical output needs Linux, root and the pinned xfsprogs; it's only
   guaranteed on GitHub's `ubuntu-26.04` runners with KVM.
 - Compare `.vhd` and `.content-digest`, not the `.vhd.zst` or the evidence
-  tarball. `scripts/image-digest.sh` and `scripts/repro/compare.py` say which
+  tarball. `scripts/build/image-digest.sh` and `scripts/repro/compare.py` say which
   paths differ.
 
 ## CI and merging
 
 - Required: **CI** (`ci.yml`: packer fmt/validate, ksvalidator, shellcheck,
-  ruff check + format, `scripts/release-inputs.py check`, unit tests in
+  ruff check + format, `scripts/release/inputs.py check`, unit tests in
   `scripts/tests`) and **Reproducible** (`reproducibility.yml`: builds each
   image twice on separate runners, fails on any difference, boot-tests one),
   plus code scanning results from CodeQL and zizmor (`zizmor.yml`). Each of
@@ -60,7 +60,7 @@ reference; this file is the short version for working in the repo.
 
 ## Releases
 
-- Versions are `v0.<UTC date>.<patch>` (`scripts/release-version.sh`). Full
+- Versions are `v0.<UTC date>.<patch>` (`scripts/release/version.sh`). Full
   release tags and the `image-digests` branch (`ledger.jsonl`, every
   release's and every main build's digests) are written only by the release
   App from the `release` environment; tags can't be moved or deleted.
@@ -73,7 +73,7 @@ reference; this file is the short version for working in the repo.
   **Release** (`release.yml`) in the same run, which rebuilds and publishes
   only if each image matches the check's bytes, only from main's head, and
   only if the latest release is still the one compared against. Rules live
-  in `scripts/release-check.py`.
+  in `scripts/release/check.py`.
 - Holds, drift and broken builds don't release; each keeps one issue open
   (labels `release-held`, `drift`, `build-broken`), and an open drift issue
   holds explained changes too. To release past them, run Release check by
@@ -86,8 +86,13 @@ reference; this file is the short version for working in the repo.
 
 ## Conventions
 
+- Scripts live by class: `scripts/guest/` runs in the VM (image
+  definition), `scripts/build/` is the host-side build (tooling),
+  `scripts/repro/` and `scripts/release/` are CI and release machinery (not
+  inputs). A new script goes in the directory for its class, and still needs
+  its own entry in `release/inputs.toml`.
 - Shell: `#!/bin/bash` with `set -eux -o pipefail`; must pass shellcheck.
-- Python: stdlib only, `python3 scripts/x.py`, ruff-clean (`ruff.toml`);
+- Python: stdlib only, `python3 scripts/<dir>/x.py`, ruff-clean (`ruff.toml`);
   tests with `python3 -m unittest discover -s scripts/tests`.
 - Comments and docs explain why, in full sentences. Update README.md when
   behaviour changes.

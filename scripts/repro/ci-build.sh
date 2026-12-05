@@ -17,7 +17,7 @@
 #
 # The caller's environment passes the rest to ./build.sh: PKR_VAR_release,
 # RPM_LOCK=0 (an unlocked build, for RPM lock) and FINALIZE_REQUIRE_NORMALIZE=1
-# (scripts/finalize.sh fails rather than leave a VHD it couldn't normalize).
+# (scripts/build/finalize.sh fails rather than leave a VHD it couldn't normalize).
 #
 # The build directory's absolute path, without a trailing slash, goes to the
 # step's output as dir=..., so that later steps don't look for it.

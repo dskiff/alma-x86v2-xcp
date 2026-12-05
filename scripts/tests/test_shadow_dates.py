@@ -1,4 +1,4 @@
-"""Tests for scripts/shadow-dates.py.
+"""Tests for scripts/build/shadow-dates.py.
 
 Run: python3 -m unittest discover -s scripts/tests
 """
@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "scripts" / "shadow-dates.py"
+SCRIPT = ROOT / "scripts" / "build" / "shadow-dates.py"
 
 spec = importlib.util.spec_from_file_location("shadow_dates", SCRIPT)
 sd = importlib.util.module_from_spec(spec)

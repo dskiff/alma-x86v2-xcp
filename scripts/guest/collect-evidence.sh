@@ -11,10 +11,10 @@ test -s "${evidence}/oscap_report.html"
 
 cp /tmp/build_info.yaml /root/anaconda-post.log "${evidence}/"
 # The image's packages. Those the build installed only for itself and then
-# removed are in build-only-packages.txt (scripts/remove-scan-tools.sh).
+# removed are in build-only-packages.txt (scripts/guest/remove-scan-tools.sh).
 test -s "${evidence}/build-only-packages.txt"
 rpm -qa | sort >"${evidence}/packages.txt"
-# The newest installed package's build time. scripts/finalize.sh clamps every
+# The newest installed package's build time. scripts/build/finalize.sh clamps every
 # later timestamp in the image to it, so timestamps depend on the packages,
 # not on when the image was built. Nothing installs or removes packages after
 # this script: seal.sh only removes state.

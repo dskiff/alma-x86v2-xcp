@@ -1,4 +1,4 @@
-# What goes into each image, by class. scripts/release-inputs.py reads this:
+# What goes into each image, by class. scripts/release/inputs.py reads this:
 #
 #   classify <base> [<head>]  maps the changes between two commits to each
 #                             image's classes, and what a change of that
@@ -23,11 +23,10 @@ images = ["alma9", "alma10"]
 # (So does a revision-only lock bump, to show the image didn't change.)
 reproducibility_check = [
   ".github/workflows/reproducibility.yml",
-  "scripts/boot-test.sh",
-  "scripts/stale-fill.py",
+  # With boot-test.sh and stale-fill.py.
   "scripts/repro/**",
   # Helpers that compare.py and preview.py import.
-  "scripts/release_common.py",
+  "scripts/release/release_common.py",
 ]
 
 [classes.packages]
@@ -111,11 +110,11 @@ default-class = "definition"
 [[paths]]
 globs = [
   "http/storage.ks.pkrtpl",
-  "scripts/seal.sh",
-  "scripts/cis-scan.sh",
-  "scripts/remove-scan-tools.sh",
-  "scripts/check-*.sh",
-  "scripts/collect-evidence.sh",
+  "scripts/guest/seal.sh",
+  "scripts/guest/cis-scan.sh",
+  "scripts/guest/remove-scan-tools.sh",
+  "scripts/guest/check-*.sh",
+  "scripts/guest/collect-evidence.sh",
 ]
 default-class = "definition"
 
@@ -127,18 +126,18 @@ globs = [
   "devbox.lock",
   "build.sh",
   ".github/actions/setup-build/**",
-  "scripts/finalize*.sh",
-  "scripts/normalize.sh",
-  "scripts/repack-xfs.sh",
-  "scripts/disk.sh",
-  "scripts/lvm-*.py",
-  "scripts/rpmdb-times.py",
-  "scripts/shadow-dates.py",
-  "scripts/vhd-footer.py",
-  "scripts/image-digest.sh",
-  "scripts/manifest.py",
-  "scripts/serve-rpms.py",
-  "scripts/rpm-lock.py",
+  "scripts/build/finalize*.sh",
+  "scripts/build/normalize.sh",
+  "scripts/build/repack-xfs.sh",
+  "scripts/build/disk.sh",
+  "scripts/build/lvm-*.py",
+  "scripts/build/rpmdb-times.py",
+  "scripts/build/shadow-dates.py",
+  "scripts/build/vhd-footer.py",
+  "scripts/build/image-digest.sh",
+  "scripts/build/manifest.py",
+  "scripts/build/serve-rpms.py",
+  "scripts/build/rpm-lock.py",
 ]
 default-class = "tooling"
 
@@ -160,15 +159,22 @@ globs = [
   # verify-iso.sh checks the ISO's signed checksum against these keys.
   "verify-iso.sh",
   "keys/**",
-  "scripts/release-*.sh",
+  # The release's plan, draft, notes and version.
+  "scripts/release/plan.sh",
+  "scripts/release/draft.sh",
+  "scripts/release/notes.sh",
+  "scripts/release/version.sh",
   # Mints the release App's token for the release and ledger jobs.
-  "scripts/app-token.sh",
-  "scripts/boot-test.sh",
-  "scripts/stale-fill.py",
+  "scripts/release/app-token.sh",
+  # With boot-test.sh and stale-fill.py.
   "scripts/repro/**",
-  # release-inputs.py, the release.json and ledger scripts, and their helpers.
-  "scripts/release-*.py",
-  "scripts/release_common.py",
+  # inputs.py, the release check, the release.json and ledger scripts, and
+  # their helpers.
+  "scripts/release/check.py",
+  "scripts/release/inputs.py",
+  "scripts/release/metadata.py",
+  "scripts/release/ledger.py",
+  "scripts/release/release_common.py",
   "scripts/tests/**",
   "release/**",
 ]

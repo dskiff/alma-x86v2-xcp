@@ -3,8 +3,8 @@
 # that where XFS puts them on the disk is the same on every build.
 # Usage: sudo repack-xfs.sh <loop device>
 #
-# <loop device> is the disk attached with vg0 active (scripts/disk.sh), as
-# scripts/finalize-disk.sh does, after scripts/normalize.sh.
+# <loop device> is the disk attached with vg0 active (scripts/build/disk.sh), as
+# scripts/build/finalize-disk.sh does, after scripts/build/normalize.sh.
 #
 # The installer's XFS allocates in whatever order and from whatever CPU the
 # install's writes happened to come, so two builds with identical files have
@@ -23,7 +23,7 @@
 # leaves out with stale data, which the kernel won't mount.
 #
 # The LVM metadata's commit stamps also differ between builds;
-# scripts/finalize-disk.sh fixes them next (scripts/lvm-metadata.py).
+# scripts/build/finalize-disk.sh fixes them next (scripts/build/lvm-metadata.py).
 
 set -eux -o pipefail
 

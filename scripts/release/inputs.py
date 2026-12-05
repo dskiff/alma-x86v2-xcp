@@ -2,9 +2,9 @@
 """Classify the repository's files, and changes to them, by what they do to an image.
 
 Usage:
-  release-inputs.py classify [--merge-base] [--summary FILE] <base> [<head>]
-  release-inputs.py check
-  release-inputs.py list
+  inputs.py classify [--merge-base] [--summary FILE] <base> [<head>]
+  inputs.py check
+  inputs.py list
 
 The class table is release/inputs.toml (see there). Run from anywhere in the
 repository; --repo points elsewhere.
@@ -62,7 +62,7 @@ from release_common import git, rev
 try:
     import tomllib
 except ModuleNotFoundError:  # Python < 3.11
-    sys.exit("ERROR: release-inputs.py needs Python 3.11 or later (tomllib)")
+    sys.exit("ERROR: inputs.py needs Python 3.11 or later (tomllib)")
 
 RULES = ("drift", "release", "hold")  # weakest to strictest
 UNCLASSIFIED = "tooling"
