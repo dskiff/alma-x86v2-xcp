@@ -89,6 +89,7 @@ jobs:
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       base-commit: ${{ steps.release.outputs.commit }}
+      images: ${{ steps.images.outputs.images }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -96,6 +97,15 @@ jobs:
           persist-credentials: false
           # With tags and history: the changes since the release.
           fetch-depth: 0
+
+      # release/inputs.toml's images, the one list of them, for the build
+      # matrix. First, so that the builds still run if a later step fails.
+      - name: List the images
+        id: images
+        run: |
+          images="$(python3 scripts/release/inputs.py images --json)"
+          echo "Images: ${images}"
+          echo "images=${images}" >> "$GITHUB_OUTPUT"
 
       - name: Find the release
         id: release
@@ -152,11 +162,13 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-  # Independent of plan, so a failed release lookup still leaves the builds,
-  # and their ledger entries.
+  # Needs only plan's image list, so a failed release lookup still leaves
+  # the builds, and their ledger entries.
   build:
     # scripts/release/check.py's failures parses this name (job_kind).
     name: Build ${{ matrix.image }}
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.images != '' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 40
     permissions:
@@ -164,7 +176,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [alma9, alma10]
+        image: ${{ fromJSON(needs.plan.outputs.images) }}
     env:
       IMAGE: ${{ matrix.image }}
     steps:
@@ -208,7 +220,8 @@ jobs:
 
   # The daily drift check: the release's tag, rebuilt on today's runner,
   # has to give its published bytes. Not on a push: it's the slow part, and
-  # the ledger attributes a push's change without it.
+  # the ledger attributes a push's change without it. It rebuilds the
+  # release's images: one added since has nothing published to rebuild.
   rebuild:
     name: Rebuild the release
     needs: plan

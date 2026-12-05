@@ -43,7 +43,8 @@ while [[ $# -gt 0 ]]; do
     *) usage ;;
   esac
 done
-[[ "${image}" == alma9 || "${image}" == alma10 ]] || usage
+# Any image the tree being built has: alma<major>, with its template.
+[[ "${image}" =~ ^alma[0-9]+$ && -f "${src}/${image}.pkr.hcl" ]] || usage
 
 here=$(cd "$(dirname "$0")" && pwd)
 cd "${src}"

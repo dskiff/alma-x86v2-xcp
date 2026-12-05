@@ -101,27 +101,23 @@ jobs:
           "${RUNNER_TEMP}/venv/bin/pip" install --quiet --disable-pip-version-check \
             -r .github/ci-requirements.txt
 
-      # Renders each kickstart as the build serves it (local.kickstarts), and
-      # checks it with pykickstart (the parser Anaconda uses)
-      # against that release's syntax: alma9.ks as RHEL9, alma10.ks as RHEL10.
+      # Renders each image's kickstart as the build serves it
+      # (local.kickstarts), and checks it with pykickstart (the parser
+      # Anaconda uses) against its release's syntax, from the image's name:
+      # almaN as RHEL N. The images are release/inputs.toml's.
       # In a build, a bad kickstart stops the install and Packer waits for SSH
       # until the job times out.
       - name: ksvalidator
         run: |
-          shopt -s nullglob
-          templates=(http/alma*.ks.pkrtpl)
-          if (( ${#templates[@]} == 0 )); then
-            echo "::error::Found no kickstart templates in http/"
-            exit 1
-          fi
           mkdir -p "${RUNNER_TEMP}/ks"
-          for tpl in "${templates[@]}"; do
-            name="${tpl##*/}"
-            name="${name%.pkrtpl}"
-            major="${name#alma}"
-            major="${major%.ks}"
-            out="${RUNNER_TEMP}/ks/${name}"
-            printf 'local.kickstarts["%s"]\n' "alma${major}" \
+          for image in $(python3 scripts/release/inputs.py images); do
+            if [[ ! "${image}" =~ ^alma([0-9]+)$ ]]; then
+              echo "::error::Image ${image} isn't named alma<major version>"
+              exit 1
+            fi
+            major="${BASH_REMATCH[1]}"
+            out="${RUNNER_TEMP}/ks/${image}.ks"
+            printf 'local.kickstarts["%s"]\n' "${image}" \
               | packer console -var-file="${RUNNER_TEMP}/ci.pkrvars.hcl" . >"${out}"
             "${RUNNER_TEMP}/venv/bin/ksvalidator" -v "RHEL${major}" "${out}"
           done

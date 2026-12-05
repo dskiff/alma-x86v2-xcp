@@ -298,6 +298,39 @@ default-class = "nope"
         self.assertIn("unknown class nope", result.stderr)
 
 
+class ImageListTest(unittest.TestCase):
+    FILES = {"common.pkr.hcl", "alma9.pkr.hcl", "http/alma9.ks.pkrtpl", "rpms/alma9.repos", "rpms/alma9.lock"}
+
+    def test_complete_image(self):
+        self.assertEqual(release_inputs.image_errors(["alma9"], self.FILES), [])
+
+    def test_new_image_needs_no_lockfile(self):
+        files = self.FILES | {"alma11.pkr.hcl", "http/alma11.ks.pkrtpl", "rpms/alma11.repos"}
+        self.assertEqual(release_inputs.image_errors(["alma9", "alma11"], files), [])
+
+    def test_missing_files(self):
+        errors = release_inputs.image_errors(["alma9", "alma11"], self.FILES | {"alma11.pkr.hcl"})
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn("image alma11: no http/alma11.ks.pkrtpl", errors[0])
+        self.assertIn("image alma11: no rpms/alma11.repos", errors[1])
+
+    def test_unlisted_template(self):
+        errors = release_inputs.image_errors([], self.FILES)
+        self.assertIn("alma9.pkr.hcl: a template for an image release/inputs.toml's images doesn't list", errors)
+
+    def test_bad_name_and_duplicate(self):
+        errors = release_inputs.image_errors(["alma9", "alma9", "rocky9"], self.FILES)
+        self.assertTrue(any("twice" in e for e in errors), errors)
+        self.assertTrue(any("'rocky9': names are alma<major version>" in e for e in errors), errors)
+
+    def test_images_command(self):
+        images = release_inputs.Table.load(TABLE).images
+        for args, want in ((["images"], " ".join(images)), (["images", "--json"], json.dumps(images))):
+            cmd = [sys.executable, str(SCRIPT), "--repo", str(ROOT), *args]
+            p = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual((p.returncode, p.stdout), (0, want + "\n"), p.stderr)
+
+
 class RealTableTest(unittest.TestCase):
     def test_every_tracked_file_has_one_entry(self):
         result = subprocess.run(

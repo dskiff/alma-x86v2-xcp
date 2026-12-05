@@ -147,6 +147,28 @@ class JudgeTest(unittest.TestCase):
     def test_same_vhd_new_digest_is_same(self):
         self.assertVerdict(judge(build=build(A, C)), "same", None)
 
+    def test_new_image_releases(self):
+        # In release/inputs.toml, but not in the release: nothing to compare with.
+        r = judge(base=None, build=build(C, D))
+        self.assertVerdict(r, "release", None)
+        self.assertTrue(r["new"])
+        self.assertIsNone(r["base"])
+        self.assertEqual(r["message"], f"alma9 is new: {TAG} doesn't have it")
+        self.assertEqual(r["build"], {"vhd_sha256": C, "content_digest": D})
+
+    def test_new_image_checks_drift_daily(self):
+        # The daily run has no rebuild of a new image, but still checks it.
+        self.assertIn("drift", judge(base=None, daily=True)["checked"])
+        self.assertNotIn("drift", judge(base=None)["checked"])
+
+    def test_new_image_built_again_differently_is_drift(self):
+        r = judge(base=None, build=build(C, D), ledger=[entry(HEAD, A, B)])
+        self.assertVerdict(r, "drift", "drift")
+        self.assertVerdict(judge(base=None, build=build(A, B), ledger=[entry(HEAD, A, B)]), "release", None)
+
+    def test_new_image_build_failed_is_broken(self):
+        self.assertVerdict(judge(base=None, build=None), "broken", "build-broken")
+
     def test_build_failed_checks_nothing(self):
         failures = [{"image": "alma9", "kind": "build", "step": "Build", "cause": "A locked RPM is gone"}]
         r = judge(build=None, failures=failures)
@@ -704,6 +726,31 @@ class CliTest(unittest.TestCase):
                 f"alma10 is byte for byte the same as {TAG}",
             ],
         )
+
+    def test_new_image_releases(self):
+        # alma11 joins the list after the release: the release has only
+        # alma9 and alma10, and no rebuild of alma11 on the daily run.
+        table = (self.repo.root / "release" / "inputs.toml").read_text()
+        listed = table.replace('images = ["alma9", "alma10"]', 'images = ["alma9", "alma10", "alma11"]')
+        files = {"release/inputs.toml": listed}
+        files["rpms/alma11.lock"] = (self.repo.root / "rpms" / "alma10.lock").read_text()
+        files["alma11.pkr.hcl"] = (self.repo.root / "alma10.pkr.hcl").read_text()
+        self.assertNotEqual(files["release/inputs.toml"], table)
+        head = self.repo.commit(files)
+        self.snapshot(self.snapshots / "check-alma9", A, B)
+        self.snapshot(self.snapshots / "check-alma10", C, D)
+        self.snapshot(self.snapshots / "check-alma11", F, F)
+        rebuild = self.dir / "rebuild"
+        for image, vhd, content in (("alma9", A, B), ("alma10", C, D)):
+            self.snapshot(rebuild / f"rebuild-{image}" / "rebuild", vhd, content)
+        out = self.decide(head, "--release-rebuild", str(rebuild))
+        self.assertEqual((out["outcome"], out["release"]), ("release", True))
+        self.assertEqual([i["verdict"] for i in out["images"]], ["same", "same", "release"])
+        self.assertEqual(out["images"][2]["release_rebuild"], None)
+        self.assertIn(f"alma11 is new: {TAG} doesn't have it", out["reasons"])
+        # Every image checked drift, so a drift issue could clear.
+        self.assertIn("drift", out["clear"])
+        self.assertIn("| alma11 | **release** | new | new | none: new |", self.summary.read_text())
 
     def test_tool_bump_then_package_bump_releases(self):
         tooling = self.repo.commit({"build.sh": "#!/bin/bash\n# new\n"})

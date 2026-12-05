@@ -5,6 +5,7 @@ Usage:
   inputs.py classify [--merge-base] [--summary FILE] <base> [<head>]
   inputs.py check
   inputs.py list
+  inputs.py images [--json]
 
 The class table is release/inputs.toml (see there). Run from anywhere in the
 repository; --repo points elsewhere.
@@ -44,7 +45,17 @@ drift. revision_only_lock_bump is true when the image's lockfile changed only
 its repository revisions; the image must not change then.
 
 check exits 1 when a tracked file matches no entry or more than one, when an
-entry matches no tracked file, or when the table names an unknown class.
+entry matches no tracked file, or when the table names an unknown class. It
+also checks the image list against the files: each image is named almaN and
+has its template, kickstart and repositories (IMAGE_FILES; not a lockfile,
+which RPM lock writes for a new image), and every template but
+common.pkr.hcl is a listed image's, since build.sh and common.pkr.hcl find
+the images by their files.
+
+images prints the table's images, the one list of them: space-separated, or
+with --json as a JSON array, which the workflows' matrices read with
+fromJSON(). Literal copies that have to stay (rpm-lock-push.yml's IMAGES)
+are checked against it by scripts/tests/test_image_list.py.
 """
 
 from __future__ import annotations
@@ -66,6 +77,13 @@ except ModuleNotFoundError:  # Python < 3.11
 
 RULES = ("drift", "release", "hold")  # weakest to strictest
 UNCLASSIFIED = "tooling"
+# The files every image has, by name. Its lockfile isn't one: RPM lock
+# writes a new image's first one.
+IMAGE_FILES = ("{image}.pkr.hcl", "http/{image}.ks.pkrtpl", "rpms/{image}.repos")
+# Image names: AlmaLinux's major version follows "alma", which the build
+# directory (output/alma_<major>_...), the release assets and the ledger
+# rely on.
+IMAGE_NAME = re.compile(r"alma[0-9]+")
 
 
 def glob_regex(glob: str) -> str:
@@ -275,12 +293,30 @@ def summary(table: Table, result: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+def image_errors(images: list[str], tracked: set[str]) -> list[str]:
+    """Where the image list and the image files disagree."""
+    errors = []
+    if len(set(images)) != len(images):
+        errors.append(f"images lists an image twice: {images}")
+    for image in images:
+        if not IMAGE_NAME.fullmatch(image):
+            errors.append(f"image {image!r}: names are alma<major version>, such as alma10")
+        for name in (pattern.format(image=image) for pattern in IMAGE_FILES):
+            if name not in tracked:
+                errors.append(f"image {image}: no {name} (each image has {', '.join(IMAGE_FILES)})")
+    for path in sorted(tracked):
+        template = "/" not in path and path.endswith(".pkr.hcl") and path != "common.pkr.hcl"
+        if template and path.removesuffix(".pkr.hcl") not in images:
+            errors.append(f"{path}: a template for an image release/inputs.toml's images doesn't list")
+    return errors
+
+
 def check(table: Table, repo: Path) -> int:
     errors = list(table.errors)
     used = set()
-    for path in git(repo, "ls-files", "-z").split("\0"):
-        if not path:
-            continue
+    tracked = {p for p in git(repo, "ls-files", "-z").split("\0") if p}
+    errors += image_errors(table.images, tracked)
+    for path in sorted(tracked):
         found = table.lookup(path)
         used.update(e.index for e, _ in found)
         if not found:
@@ -321,6 +357,8 @@ def main() -> int:
     c.add_argument("head", nargs="?", default="HEAD")
     sub.add_parser("check", help="check that every tracked file is in exactly one entry")
     sub.add_parser("list", help="print each tracked file's classes and images")
+    i = sub.add_parser("images", help="print the images, the one list of them")
+    i.add_argument("--json", action="store_true", help="as a JSON array, for a workflow's fromJSON()")
     args = parser.parse_args()
 
     repo = Path(git(args.repo, "rev-parse", "--show-toplevel").strip())
@@ -334,6 +372,9 @@ def main() -> int:
         return 1
     if args.command == "list":
         return list_files(table, repo)
+    if args.command == "images":
+        print(json.dumps(table.images) if args.json else " ".join(table.images))
+        return 0
 
     head = rev(repo, args.head)
     base = rev(repo, args.base)
