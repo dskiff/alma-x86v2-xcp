@@ -1,0 +1,94 @@
+name: Automerge scope
+
+# Keeps what can merge without a person to the lockfiles.
+#
+# Renovate's RPM repository PRs (renovate/rpm-repositories) merge themselves
+# once main's required checks pass, and main needs no approval. The RPM lock
+# App may update Renovate's branches (it pushes the lock commit there), so
+# without this check, whatever that App pushed, or anyone holding its token
+# for the hour it lasts, would merge unreviewed: any file but a workflow
+# (the App has no Workflows permission), including scripts that later run
+# with the release App's key.
+#
+# So a Renovate PR that will or may merge itself, or that touches a lockfile,
+# must change nothing but rpms/<image>.lock. Renovate's other PRs (tool,
+# action and ISO bumps) don't touch lockfiles and don't merge themselves, so
+# this passes them; a person reviews those.
+#
+# The check is inline on purpose: the RPM lock App can't change a workflow
+# file, so it can't change this one on a branch, while it could change any
+# script this ran. It must report on every PR, since it's a required check
+# on main (see "package sources" in README.md): no paths filter.
+# auto_merge_enabled re-runs it when someone turns auto-merge on later.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, auto_merge_enabled]
+
+permissions: {}
+
+jobs:
+  scope:
+    name: Automerge scope
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read # the PR's files and auto-merge state
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_REF: ${{ github.head_ref }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Only lockfiles, if it can merge itself
+        run: |
+          if [[ "${HEAD_REF}" != renovate/* ]]; then
+            echo "Not a Renovate branch: nothing to check."
+            exit 0
+          fi
+          repo="repos/${GITHUB_REPOSITORY}"
+          # Read now, not from the event, so that a re-run sees the PR as it is.
+          pr="$(gh api "${repo}/pulls/${PR}")"
+          count="$(jq -r .changed_files <<<"${pr}")"
+          # GitHub lists at most 3000 of a PR's files.
+          if [[ "${count}" -ge 3000 ]]; then
+            echo "::error::${count} changed files: too many to check."
+            exit 1
+          fi
+          # Each page into a variable first, so that a failed call fails the
+          # check instead of reading as no files; a rename counts as both
+          # its names.
+          listed='[]'
+          for ((page = 1; (page - 1) * 100 < count; page++)); do
+            got="$(gh api "${repo}/pulls/${PR}/files?per_page=100&page=${page}")"
+            listed="$(jq -c --argjson got "${got}" '. + $got' <<<"${listed}")"
+          done
+          if [[ "$(jq length <<<"${listed}")" -ne "${count}" ]]; then
+            echo "::error::GitHub listed $(jq length <<<"${listed}") of the PR's ${count} files."
+            exit 1
+          fi
+          mapfile -t files < <(jq -r '.[] | .filename, (.previous_filename // empty)' <<<"${listed}")
+          automerge="$(jq -r '.auto_merge != null' <<<"${pr}")"
+          touches_lock=false
+          for file in "${files[@]}"; do
+            if [[ "${file}" =~ ^rpms/[a-z0-9]+\.lock$ ]]; then
+              touches_lock=true
+            fi
+          done
+          if [[ "${HEAD_REF}" != renovate/rpm-repositories && "${automerge}" != true && "${touches_lock}" != true ]]; then
+            echo "Doesn't merge itself and touches no lockfile: a person reviews it."
+            exit 0
+          fi
+          bad=()
+          for file in "${files[@]}"; do
+            if [[ ! "${file}" =~ ^rpms/[a-z0-9]+\.lock$ ]]; then
+              bad+=("${file}")
+            fi
+          done
+          if [[ ${#bad[@]} -gt 0 ]]; then
+            echo "::error::A Renovate PR that can merge itself or relocks may change only rpms/<image>.lock; this one also changes: ${bad[*]}"
+            exit 1
+          fi
+          echo "Only lockfiles: ${files[*]}"
