@@ -141,7 +141,7 @@ fetch() {
 }
 
 inputs_changed() {
-  local from=$1 to=$2 run=${3:-} bot="" compare commits sha author committer verified objs got n page files message newer file
+  local from=$1 to=$2 run=${3:-} bot="" compare commits sha author committer verified objs got n page message newer file
   [[ "${from}" =~ ${sha_re} && "${to}" =~ ${sha_re} ]] || fail "not commit shas: ${from@Q} ${to@Q}"
   if [[ -n "${run}" ]]; then
     [[ "${run}" =~ ${run_re} ]] || fail "not a run id: ${run@Q}"
