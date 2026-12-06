@@ -255,14 +255,30 @@ def is_sealed(data):
     return bool(m) and hashlib.sha256(data[:cut]).hexdigest() == m[1]
 
 
+def repo_lines(data):
+    """A lockfile's repo lines [(name, url)], from its bytes, skipping any
+    line that isn't one: parse_lock() is the strict reading."""
+    found = []
+    for line in data.decode("ascii", "replace").split("\n"):
+        m = LINES["repo"].fullmatch(line)
+        if m:
+            found.append((m[1], m[2]))
+    return found
+
+
 def seal_state(image):
-    """'fresh' when rpms/<image>.lock is as `lock` wrote it, 'stale' when it
-    has been edited since or has no seal, 'missing' when there's none yet."""
+    """'fresh' when rpms/<image>.lock is as `lock` wrote it from
+    rpms/<image>.repos as it is now, 'stale' when the lockfile has been
+    edited since, has no seal, or lists other repositories than .repos (an
+    added, removed or moved repository), 'missing' when there's none yet."""
     path = os.path.join(ROOT, "rpms", f"{image}.lock")
     if not os.path.exists(path):
         return "missing"
     with open(path, "rb") as f:
-        return "fresh" if is_sealed(f.read()) else "stale"
+        data = f.read(MAX_LOCK + 1)
+    if len(data) > MAX_LOCK or not is_sealed(data):
+        return "stale"
+    return "fresh" if repo_lines(data) == read_repos(image) else "stale"
 
 
 def sealed(images):
@@ -283,7 +299,8 @@ def sealed(images):
             continue
         print(
             f"rpm-lock: {path} is stale: it changed after rpm-lock.py lock wrote it, as when Renovate "
-            "bumps a repository's revision. The RPM lock workflow rewrites it on this branch "
+            f"bumps a repository's revision, or rpms/{image}.repos changed since. The RPM lock workflow "
+            "rewrites it on this branch "
             "(locally: RPM_LOCK=0 ./build.sh, then rpm-lock.py lock).",
             file=sys.stderr,
         )
@@ -424,7 +441,7 @@ def fetch(image, out):
     # building from it is wasted work.
     if os.environ.get("RPM_LOCK_ALLOW_STALE") != "1" and seal_state(image) == "stale":
         die(
-            f"rpms/{image}.lock is stale: it changed after rpm-lock.py lock wrote it. "
+            f"rpms/{image}.lock is stale: it changed after rpm-lock.py lock wrote it, or rpms/{image}.repos did. "
             f"Rewrite it (RPM_LOCK=0 ./build.sh {image}, then rpm-lock.py lock), or let the RPM lock workflow."
         )
     cache = os.environ.get("RPM_CACHE") or os.path.join(os.path.expanduser("~"), ".cache", "alma-x86v2-xcp", "rpms")

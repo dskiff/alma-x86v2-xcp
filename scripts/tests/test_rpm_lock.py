@@ -123,7 +123,8 @@ class SealTest(unittest.TestCase):
         text = self.lockfile.read_text()
         other = text.replace("https://example.org/9/BaseOS/", "https://mirror.example.net/9/BaseOS/")
         self.lockfile.write_text(reseal(other.rsplit("# Seal: ", 1)[0]))
-        self.assertEqual(rpm_lock.seal_state("img"), "fresh")
+        self.assertTrue(rpm_lock.is_sealed(self.lockfile.read_bytes()))
+        self.assertEqual(rpm_lock.seal_state("img"), "stale")
         for call in (
             lambda: rpm_lock.read_lock("img"),
             lambda: rpm_lock.check_installed("img", [str(self.packages)]),
@@ -133,6 +134,25 @@ class SealTest(unittest.TestCase):
                 call()
             self.assertIn("aren't", err.getvalue())
         self.assertFalse((self.root / "out").exists())
+
+    def test_a_repos_edit_makes_the_lockfile_stale(self):
+        """Adding, removing or moving a repository in .repos fails the seal check at
+        once, with the hint to relock, rather than later in the build."""
+        repos = self.root / "rpms" / "img.repos"
+        for text in (
+            "baseos https://example.org/9/BaseOS/\nepel https://example.org/epel/9/\n",
+            "baseos https://mirror.example.net/9/BaseOS/\n",
+            "appstream https://example.org/9/AppStream/\n",
+        ):
+            with self.subTest(repos=text):
+                repos.write_text(text)
+                self.assertEqual(rpm_lock.seal_state("img"), "stale")
+                status, err = self.sealed()
+                self.assertEqual(status, 1)
+                self.assertIn("rpms/img.repos changed", err)
+        # A comment or spacing in .repos changes nothing.
+        repos.write_text("# BaseOS\nbaseos    https://example.org/9/BaseOS\n")
+        self.assertEqual(rpm_lock.seal_state("img"), "fresh")
 
     def test_fetch_refuses_a_stale_lockfile(self):
         text = self.lockfile.read_text()
@@ -223,12 +243,28 @@ class ValidateTest(unittest.TestCase):
             with self.subTest(sep=repr(sep)):
                 data = (self.BODY + f"# a comment{sep}{hidden}\n").encode("utf-8")
                 self.assertRejects(data, "printable ASCII")
+                # What a build reads, too: splitlines() would have found the hidden package.
+                self.assertIn(hidden, data.decode("utf-8").splitlines())
+                rpms = self.dir / "rpms"
+                rpms.mkdir(exist_ok=True)
+                (rpms / "img.repos").write_text(self.REPOS)
+                (rpms / "img.lock").write_bytes(data)
+                with (
+                    mock.patch.object(rpm_lock, "ROOT", str(self.dir)),
+                    contextlib.redirect_stderr(io.StringIO()) as err,
+                    self.assertRaises(SystemExit),
+                ):
+                    rpm_lock.read_lock("img")
+                self.assertIn("printable ASCII", err.getvalue())
 
     def test_seal_ends_at_newline_only(self):
         body = self.BODY.encode()
         seal = f"# Seal: {hashlib.sha256(body).hexdigest()}\n".encode()
         self.assertTrue(rpm_lock.is_sealed(body + seal))
         self.assertFalse(rpm_lock.is_sealed(body + b"garbage\r" + seal))
+        # Sealed over the junk too: a \r is no line end, so the seal isn't the last line.
+        junk = body + b"garbage\r"
+        self.assertFalse(rpm_lock.is_sealed(junk + f"# Seal: {hashlib.sha256(junk).hexdigest()}\n".encode()))
         self.assertFalse(rpm_lock.is_sealed(body + seal.rstrip(b"\n")))
 
     def test_rejects_malformed_lines(self):

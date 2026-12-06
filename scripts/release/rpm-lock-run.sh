@@ -101,11 +101,15 @@ check_branch() {
 }
 
 images() {
-  local run=$1
+  local run=$1 listed
   [[ "${run}" =~ ${run_re} ]] || fail "not a run id: ${run@Q}"
-  gh api "${repo}/actions/runs/${run}/artifacts?per_page=100" \
-    --jq '.artifacts[] | select(.expired | not) | .name | select(test("\\Alock-alma[0-9]+\\z")) | ltrimstr("lock-")' \
+  # One page, 100 artifacts, is all of a lock run's (one per image). More
+  # would be a run this didn't expect: fail rather than push some of them.
+  listed="$(gh api "${repo}/actions/runs/${run}/artifacts?per_page=100")" \
     || fail "couldn't list run ${run}'s artifacts"
+  jq -e '(.artifacts | length) == .total_count' <<<"${listed}" >/dev/null \
+    || fail "run ${run} has more artifacts than one page lists"
+  jq -r '.artifacts[] | select(.expired | not) | .name | select(test("\\Alock-alma[0-9]+\\z")) | ltrimstr("lock-")' <<<"${listed}"
 }
 
 fetch() {
@@ -158,13 +162,11 @@ inputs_changed() {
     # each into a variable first, so that a failed call is an error
     # instead of reading as no files. GitHub lists at most 3000.
     : >"${objs}"
-    files=0
     for ((page = 1; ; page++)); do
       got="$(gh api "${repo}/commits/${sha}?per_page=100&page=${page}" --jq '[.files[] | {filename, previous_filename}]')" \
         || fail "couldn't read ${sha}'s files"
       n="$(jq length <<<"${got}")"
       jq -c '.[]' <<<"${got}" >>"${objs}"
-      files=$((files + n))
       [[ ${n} -eq 100 ]] || break
       if [[ ${page} -ge 30 ]]; then
         echo "::notice::${sha} changes 3000 files or more; not reading further." >&2
@@ -261,9 +263,13 @@ push() {
       echo "Pushed ${commit} to ${branch}"
       exit 0
     fi
+    # GitHub answers a refused fast-forward with a 422, "Update is not a
+    # fast forward", which gh prints. That wording is GitHub's, not a
+    # documented contract: if it changes, this fails rather than retries.
     if [[ "${out}" != *"not a fast forward"* && "${out}" != *"not a fast-forward"* ]]; then
       fail "the update of ${branch} was refused: ${out}"
     fi
+    [[ ${attempt} -lt 4 ]] || break
     echo "${branch} moved on from ${head}; planning again." >&2
     sleep $((attempt * 5))
   done

@@ -2,8 +2,8 @@
 
 The workflows' matrices read it (scripts/release/inputs.py images --json),
 build.sh and common.pkr.hcl find the images by their files, and
-`inputs.py check` checks those files against the list, and RPM lock push
-reads the branch's copy of it. This checks that nothing else names an image:
+and `inputs.py check` checks those files against the list. (RPM lock push
+takes its images from the lock run's artifacts.) This checks that nothing else names an image:
 any image name in the workflows, the setup-build action, build.sh,
 common.pkr.hcl, ci-build.sh or rpm-lock-run.sh, outside comments, would be a list that needs
 an edit for a new image.

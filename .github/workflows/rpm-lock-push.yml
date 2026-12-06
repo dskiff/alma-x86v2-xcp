@@ -26,7 +26,7 @@ name: RPM lock push
 #   <image>.lock, and validates it against the branch's rpms/<image>.repos
 #   (scripts/build/rpm-lock.py validate). It uploads the lockfiles that pass
 #   as an archive of its own, and names each one's git blob sha.
-# - push, in the rpm-lock environment, parses nothing that a branch or a
+# - push, in the rpm-lock environment, parses no file that a branch or a
 #   lock run produced. actions/download-artifact unpacks the check job's
 #   archive, and the lockfiles are then opaque bytes: hashed against the
 #   check's shas, posted as blobs whose shas must match again. It plans,
@@ -189,7 +189,9 @@ jobs:
           path: ${{ runner.temp }}/locks
 
       # The files the check job named, byte for byte. Only those are read
-      # later; the test for other files is a tripwire, not a guard.
+      # later; the test for other files is a tripwire, not a guard. The push
+      # checks each blob's sha again, but this step fails first, before the
+      # App's token exists.
       - name: Match them to the check
         run: |
           read -ra pairs <<<"${LOCKS_FOUND}"

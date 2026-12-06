@@ -108,36 +108,67 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn("sparse-checkout: |\n", step)
         self.assertEqual(self.text.count("uses: actions/checkout"), 2)
 
-    def test_push_job_allow_list(self):
-        """What runs in the key's job: two pinned actions, main's two scripts,
-        and in its own run: blocks only these commands. A new tool there
-        (an unpacker, an interpreter) needs a decision, and an edit here."""
+    ALLOWED = frozenset(
+        {"read", "for", "done", "fi", "echo", "exit", "printf", "mapfile", "sort", "ls", "git"}
+        | {"scripts/release/rpm-lock-run.sh", "scripts/release/app-token.sh"}
+    )
+
+    def push_commands(self) -> list[tuple[str, str]]:
+        """(command, statement) for each simple command in the push job's
+        run: blocks. A rough reading of bash, made to over-report: whatever
+        it can't place counts as a command."""
         push = self.jobs["push"]
-        self.assertEqual(
-            sorted(re.findall(r"uses: (\S+)", push)),
-            ["actions/checkout@v7.0.1", "actions/download-artifact@v8.0.2"],
-        )
-        scripts = set(re.findall(r"scripts/[a-z]+/[a-z0-9_-]+\.[a-z]+", push))
-        self.assertEqual(scripts, {"scripts/release/rpm-lock-run.sh", "scripts/release/app-token.sh"})
-        allowed = {"read", "for", "do", "done", "if", "then", "fi", "echo", "exit", "printf", "mapfile", "sort", "ls"}
-        allowed |= {"git", "scripts/release/rpm-lock-run.sh", "scripts/release/app-token.sh"}
         blocks = re.findall(r"^        run: (?:\|\n((?:          .*\n|\n)+)|(.+)\n)", push, re.M)
         self.assertEqual(len(blocks), 5)
+        found = []
         for block, line in blocks:
             text = re.sub(r"\\\n\s*", " ", block or line)  # joined continuation lines
             text = re.sub(r"^\s*#.*$", "", text, flags=re.M)  # comments
             # A command substitution's command, then quoted text and tests,
-            # which hold no command of their own here.
+            # which hold no command of their own here. A quote can't span
+            # lines, so an unmatched one leaves the rest to be read as commands.
             text = re.sub(r"\$\(", "\n", text)
-            text = re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"|\[\[.*?\]\]", " Q ", text)
+            text = re.sub(r"'[^'\n]*'|\"(?:\\.|[^\"\\\n])*\"|\[\[[^\n]*?\]\]", " Q ", text)
             for stmt in re.split(r"[;\n()]|\|\||&&|\||\bthen\b|\bdo\b|\belse\b", text):
                 words = stmt.split()
-                while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\+?=\S*", words[0]):
-                    words = words[1:]  # assignments before a command
-                if not words or words[0] in ("Q", "<", ">", "<<<", ">>", "!"):
+                # Assignments and keywords before a command.
+                while words and (
+                    re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\+?=\S*", words[0])
+                    or words[0] in ("if", "elif", "while", "until", "!")
+                ):
+                    words = words[1:]
+                # Redirections and quoted text, and what's left of a test or a
+                # quote that a command substitution split ([[ "$(...)" ]]):
+                # the substitution's command is a statement of its own.
+                if not words or words[0] in ("Q", "<", ">", "<<<", ">>", "[[", '"'):
                     continue
-                with self.subTest(stmt=stmt.strip()):
-                    self.assertIn(words[0], allowed)
+                found.append((words[0], stmt.strip()))
+        return found
+
+    def test_push_job_allow_list(self):
+        """What runs in the key's job: two actions, main's two scripts, and
+        in its own run: blocks only these commands. A new tool there (an
+        unpacker, an interpreter) needs a decision, and an edit here."""
+        push = self.jobs["push"]
+        self.assertEqual(
+            sorted(re.findall(r"uses: ([^@\s]+)@", push)),
+            ["actions/checkout", "actions/download-artifact"],
+        )
+        scripts = set(re.findall(r"scripts/[a-z]+/[a-z0-9_-]+\.[a-z]+", push))
+        self.assertEqual(scripts, {"scripts/release/rpm-lock-run.sh", "scripts/release/app-token.sh"})
+        for command, stmt in self.push_commands():
+            with self.subTest(stmt=stmt):
+                self.assertIn(command, self.ALLOWED)
+
+    def test_allow_list_sees_each_command(self):
+        """The reading above finds the commands the job does run: drop one from
+        the list and the test fails."""
+        commands = {command for command, _ in self.push_commands()}
+        for needed in ("git", "sort", "printf", "mapfile", "scripts/release/rpm-lock-run.sh"):
+            with self.subTest(command=needed):
+                self.assertIn(needed, commands)
+        self.assertNotIn("Q", commands)
+        self.assertFalse({"if", "then", "do"} & commands)
 
     def test_no_permissions_by_default(self):
         self.assertIn("\npermissions: {}\n", self.text)
@@ -174,7 +205,8 @@ class RunScriptTest(unittest.TestCase):
         # push sleeps between tries; not here.
         sleep = self.dir / "sleep"
         sleep.mkdir()
-        (sleep / "sleep").write_text("#!/bin/sh\n")
+        self.slept = self.dir / "slept"
+        (sleep / "sleep").write_text(f'#!/bin/sh\necho "$1" >>{self.slept}\n')
         (sleep / "sleep").chmod(0o755)
         self.gh.env["PATH"] = f"{sleep}:{self.gh.env['PATH']}"
 
@@ -426,11 +458,14 @@ class RunScriptTest(unittest.TestCase):
         r = self.push(pair)
         self.assertEqual(r.returncode, 2)
         self.assertIn("gave up after four tries", r.stderr)
+        # Between tries only: nothing to wait for after the last.
+        self.assertEqual(self.slept.read_text().split(), ["5", "10", "15"])
 
     # images and fetch
 
-    def artifacts(self, run: int, entries: list[dict], query: str = "per_page=100") -> None:
-        self.gh.fixture(f"repos/{REPO}/actions/runs/{run}/artifacts?{query}", {"artifacts": entries})
+    def artifacts(self, run: int, entries: list[dict], query: str = "per_page=100", total: int | None = None) -> None:
+        listing = {"total_count": len(entries) if total is None else total, "artifacts": entries}
+        self.gh.fixture(f"repos/{REPO}/actions/runs/{run}/artifacts?{query}", listing)
 
     def artifact(self, run: int, image: str, members: dict[str, bytes], count: int = 1, size: int | None = None):
         data = zipped(members)
@@ -443,6 +478,12 @@ class RunScriptTest(unittest.TestCase):
         self.artifacts(5, [{"name": n, "expired": n == "lock-alma11"} for n in names])
         r = self.run_script("images", "5")
         self.assertEqual((r.returncode, r.stdout), (0, "alma9\nalma10\n"), r.stderr)
+
+    def test_images_past_one_page(self):
+        self.artifacts(5, [{"name": "lock-alma9", "expired": False}], total=101)
+        r = self.run_script("images", "5")
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        self.assertIn("more artifacts than one page lists", r.stderr)
 
     def test_fetch(self):
         self.artifact(5, "alma9", {"alma9.lock": b"lock\n"})
@@ -507,7 +548,9 @@ class CheckJobTest(unittest.TestCase):
     def setup_run(self, lock: bytes) -> None:
         data = zipped({"alma9.lock": lock})
         runs = f"repos/{REPO}/actions/runs/5/artifacts"
-        self.gh.fixture(f"{runs}?per_page=100", {"artifacts": [{"name": "lock-alma9", "expired": False}]})
+        self.gh.fixture(
+            f"{runs}?per_page=100", {"total_count": 1, "artifacts": [{"name": "lock-alma9", "expired": False}]}
+        )
         entry = {"id": 100, "expired": False, "size_in_bytes": len(data)}
         self.gh.fixture(f"{runs}?name=lock-alma9&per_page=100", {"artifacts": [entry]})
         self.gh.fixture(f"repos/{REPO}/actions/artifacts/100/zip", data)
@@ -534,7 +577,7 @@ class CheckJobTest(unittest.TestCase):
         self.assertEqual(self.output.read_text(), "")
 
     def test_no_lockfiles(self):
-        self.gh.fixture(f"repos/{REPO}/actions/runs/5/artifacts?per_page=100", {"artifacts": []})
+        self.gh.fixture(f"repos/{REPO}/actions/runs/5/artifacts?per_page=100", {"total_count": 0, "artifacts": []})
         r = self.step()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.output.read_text(), "locks=\n")

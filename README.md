@@ -137,7 +137,7 @@ checks. The push workflow runs on `workflow_run`, so always as it is on
 so a workflow added or changed on a branch can't read it. The scripts it runs
 are checked out from the same commit of `main` (`github.workflow_sha`), never
 the branch; it reads the branch and the lockfiles only through the API. It
-has two jobs, so that the job with the key parses nothing that a branch or a
+has two jobs, so that the job with the key parses no file that a branch or a
 lock run produced. The first, with no secrets, takes the images the lock run
 uploaded a lockfile for (names that match `release/inputs.toml`'s rule,
 `alma<N>`), unzips each, and checks its format and seal and that its
@@ -168,7 +168,9 @@ protect, under reproducible builds).
 Each lockfile ends with a seal: the SHA-256 of the rest of the file, written
 by `scripts/build/rpm-lock.py lock`. Renovate's bump changes only the repository
 revisions, so it breaks the seal, and the lockfile is stale until RPM lock
-rewrites it. The Reproducibility check fails a head with a stale lockfile at
+rewrites it. An edit to `rpms/<image>.repos` (a repository added, removed or
+moved) makes it stale too, since a lockfile's repo lines must be exactly
+those. The Reproducibility check fails a head with a stale lockfile at
 once, without building (`scripts/build/rpm-lock.py sealed`): RPM lock's commit is
 about to replace it, and the builds run in full on that commit. A locked
 build refuses a stale lockfile too.
@@ -241,8 +243,9 @@ name, and so does CI's kickstart check (`almaN` is checked as RHEL N).
 matrices read it (`scripts/release/inputs.py images`), `build.sh` and
 `common.pkr.hcl` find the images by their files, and CI checks the two agree
 (`inputs.py check`, and `scripts/tests/test_image_list.py`, which fails if
-anything else names an image). RPM lock push reads the branch's list, so
-adding an image takes one PR:
+anything else names an image). RPM lock pushes a lockfile for each image
+the lock run's matrix built, which reads the list, so adding an image takes
+one PR:
 
 - `<image>.pkr.hcl`, copied from the nearest one: the `source` and
   `build` names, `iso_url` and `iso_checksum`, `output_directory`
