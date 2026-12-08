@@ -8,9 +8,9 @@
 #
 # The last line seals the rest: its SHA-256. A Renovate bump breaks the
 # seal, which marks the file stale until RPM lock rewrites it.
-repo baseos https://repo.almalinux.org/almalinux/10/BaseOS/x86_64_v2/os/ 1796554510
-repo appstream https://repo.almalinux.org/almalinux/10/AppStream/x86_64_v2/os/ 1796554512
-repo crb https://repo.almalinux.org/almalinux/10/CRB/x86_64_v2/os/ 1796554509
+repo baseos https://repo.almalinux.org/almalinux/10/BaseOS/x86_64_v2/os/ 1796645732
+repo appstream https://repo.almalinux.org/almalinux/10/AppStream/x86_64_v2/os/ 1796645735
+repo crb https://repo.almalinux.org/almalinux/10/CRB/x86_64_v2/os/ 1796645729
 repo extras https://repo.almalinux.org/almalinux/10/extras/x86_64_v2/os/ 1794846955
 repo epel https://repo.almalinux.org/almalinux-epel/10z/x86_64_v2/ 1796636953
 comps baseos repodata/ca749bb0b66434360c4646c046cda42e544f73c9f8230cef2a3e134e40223ac6-comps.xml ca749bb0b66434360c4646c046cda42e544f73c9f8230cef2a3e134e40223ac6
@@ -90,7 +90,7 @@ rpm baseos Packages/gdbm-libs-1.23-12.el10_0.x86_64_v2.rpm 7765df2bf2c2ddda06205
 rpm baseos Packages/gettext-envsubst-0.22.5-6.el10.x86_64_v2.rpm fc8056cd1047ea086f1d36587feebed03fae65ad3eed04a33e42ef073525587e 37682
 rpm baseos Packages/gettext-libs-0.22.5-6.el10.x86_64_v2.rpm 74f2fa25353c96174a143fb1402f8a43b2285e59d7fd095f82a0193ad80c6201 679631
 rpm baseos Packages/gettext-runtime-0.22.5-6.el10.x86_64_v2.rpm 896b91c1684b056ece3653b2efc26a57b7d318520a38b57931fcf10475570285 127410
-rpm baseos Packages/glib2-2.80.4-22.el10_3.23.x86_64_v2.rpm d7947e3d1499745c4fe4740c314ca038769b6d43069263d0a9b23b6c345b31ef 3185257
+rpm baseos Packages/glib2-2.80.4-22.el10_3.24.x86_64_v2.rpm 7c3b998e1a9e5964abceb0373c750d14f7615dde8569e9eea1cdcb45b97faba2 3183745
 rpm baseos Packages/glibc-2.39-147.el10_3.alma.1.x86_64_v2.rpm b7977baa3fc2a213eba664ec262681f43064a363dfd47e5154ffcc1ae36c5acc 2244874
 rpm baseos Packages/glibc-common-2.39-147.el10_3.alma.1.x86_64_v2.rpm 54c64ca5f0b852f6879cdba7857c7c4cb2d973d24d254231e6597470955d0a41 322065
 rpm baseos Packages/glibc-langpack-en-2.39-147.el10_3.alma.1.x86_64_v2.rpm a5d5dfc24ec23dfae548fd306e4c3a4e2189468f857e579781ff7a20f5c56e8e 663869
@@ -203,7 +203,7 @@ rpm baseos Packages/libxcrypt-4.4.36-10.el10.x86_64_v2.rpm c184529c73318313d486a
 rpm baseos Packages/libxml2-2.12.5-15.el10_3.2.x86_64_v2.rpm b9f4b770bc3e19b703432b076c7e88f2f81f3bcb3b00e4aea690cbeb808cabfe 704362
 rpm appstream Packages/libxslt-1.1.39-9.el10.x86_64_v2.rpm 1e7bda7311d63b3cc7d92afb4d0ce1c925f83f6b1d1f534eb0d2a6f55c2455a0 192448
 rpm baseos Packages/libyaml-0.2.5-16.el10.x86_64_v2.rpm f28dbfcf7c545d29e434f06c493fc01010787c8a506fef05c79bb93d855809f4 60939
-rpm baseos Packages/libzstd-1.5.5-9.el10.x86_64_v2.rpm a27ae7025623351b8afaf16c4e3a0e7c31c3777c85960662e1ff7a15da0a3126 316614
+rpm baseos Packages/libzstd-1.5.5-9.el10_3.1.x86_64_v2.rpm fc6a1bc756870c73be697a499bba70d91383065105f1a58f7c9f36042a155cc1 315634
 rpm baseos Packages/lmdb-libs-0.9.32-4.el10.x86_64_v2.rpm 1c59e618962a1d5bd3e0a2c4e6719a9ca3325ced93f748436d14003bc042238c 62902
 rpm baseos Packages/logrotate-3.22.0-5.el10.x86_64_v2.rpm 8c6527c2bfb8e23f15692ad217acc7b06bdd648f0f9425c5c5bbbf9c5e9e2ddd 77530
 rpm baseos Packages/lua-libs-5.4.8-1.el10.x86_64_v2.rpm f573267247c4b1896900ae2a128495fa8b875950571c5123103335b2d9aacb6c 133332
@@ -340,5 +340,5 @@ rpm baseos Packages/xz-5.6.2-5.el10.x86_64_v2.rpm c2bb295eb751b97ad5ec911cae2b51
 rpm baseos Packages/xz-libs-5.6.2-5.el10.x86_64_v2.rpm ee1212976b5fe79a82886d45ab7bff1c1f867937a4169e87c2a41042cf7cca86 112518
 rpm baseos Packages/yum-4.20.0-28.el10.alma.1.noarch.rpm 564b74c1ffa400c0ef390947f0c77bd547196d30de3e33c9a44612eb00f866df 91350
 rpm baseos Packages/zlib-ng-compat-2.2.3-3.el10_1.x86_64_v2.rpm eefbe56b0c95282bdc455187f0bd955435766568029bebf3fa991bbccaf163f4 78547
-rpm baseos Packages/zstd-1.5.5-9.el10.x86_64_v2.rpm 0203ada9cd01790816fed26d6597c62936d6f036b0ed9ab1262cbc948d9db1ba 492504
-# Seal: e61aa523912822b776c9d7bfc2f5871f237ae38432c443c544fb71ac2a300d2e
+rpm baseos Packages/zstd-1.5.5-9.el10_3.1.x86_64_v2.rpm fa1d4eeb401aaadc2332a751fbb9909ca04e42c9797edd0719ae5373dd449486 497108
+# Seal: fc2c6916ef7bba2e5decfd962362717ed1a2b9b5923e3e7d214520c11ea750c1
