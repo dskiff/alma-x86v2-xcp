@@ -591,8 +591,12 @@ def judge(
             runner_lines(diff, "the release's build", "today's rebuild")
             message = f"today's rebuild of {tag} doesn't give its published bytes: the runner or upstream moved"
         return verdict("drift", "drift", {"build-broken", "drift"}, f"{image}: {message} ({out['drift_kind']})")
-    if same_commit or (earlier is not None and earlier["vhd_sha256"] != build["vhd_sha256"]):
-        ref = base if same_commit else earlier
+    # Main's head built again: against the release's build when the release
+    # is main's head, else against the head's first build in the ledger. Only
+    # different bytes are drift; the same commit giving the same image is the
+    # point (a daily run with no new commit since the release lands here).
+    ref = base if same_commit else earlier
+    if ref is not None and ref["vhd_sha256"] != build["vhd_sha256"]:
         name = f"{tag}'s build" if same_commit else "its first build"
         diff = runner_diff(ref["runner"], build["runner"])
         out["drift_kind"] = drift_kind(ref["content_digest"] != build["content_digest"], diff)

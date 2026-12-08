@@ -181,6 +181,17 @@ class JudgeTest(unittest.TestCase):
         self.assertVerdict(r, "drift", "drift")
         self.assertTrue(r["drift_kind"].startswith("no runner tool changed"))
 
+    def test_same_commit_same_bytes_is_same(self):
+        # Issue #82: a daily run with main still at the release's commit,
+        # which built to the release's bytes, was reported as drift.
+        r = judge(same_commit=True, commits=[], release_rebuild=rebuilt("match"))
+        self.assertVerdict(r, "same", None)
+        self.assertEqual(set(r["checked"]), set(rc.ALERTS))
+        self.assertIsNone(r["drift_kind"])
+        # Even when today's build ran on another host.
+        r = judge(build=build(A, B, cpu="Intel Xeon", kernel="7.0.0-1018-aws"), same_commit=True, commits=[])
+        self.assertVerdict(r, "same", None)
+
     def test_host_details_are_context_not_tools(self):
         r = judge(build=build(C, B, cpu="Intel Xeon", kernel="7.0.0-1018-aws"), same_commit=True, commits=[])
         self.assertTrue(r["drift_kind"].startswith("no runner tool changed"), r["drift_kind"])
