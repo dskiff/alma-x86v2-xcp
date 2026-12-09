@@ -8,11 +8,11 @@
 #
 # The last line seals the rest: its SHA-256. A Renovate bump breaks the
 # seal, which marks the file stale until RPM lock rewrites it.
-repo baseos https://repo.almalinux.org/almalinux/10/BaseOS/x86_64_v2/os/ 1796729307
-repo appstream https://repo.almalinux.org/almalinux/10/AppStream/x86_64_v2/os/ 1796729311
-repo crb https://repo.almalinux.org/almalinux/10/CRB/x86_64_v2/os/ 1796645729
+repo baseos https://repo.almalinux.org/almalinux/10/BaseOS/x86_64_v2/os/ 1796810368
+repo appstream https://repo.almalinux.org/almalinux/10/AppStream/x86_64_v2/os/ 1796810370
+repo crb https://repo.almalinux.org/almalinux/10/CRB/x86_64_v2/os/ 1796810364
 repo extras https://repo.almalinux.org/almalinux/10/extras/x86_64_v2/os/ 1794846955
-repo epel https://repo.almalinux.org/almalinux-epel/10z/x86_64_v2/ 1796724915
+repo epel https://repo.almalinux.org/almalinux-epel/10z/x86_64_v2/ 1796827483
 comps baseos repodata/ca749bb0b66434360c4646c046cda42e544f73c9f8230cef2a3e134e40223ac6-comps.xml ca749bb0b66434360c4646c046cda42e544f73c9f8230cef2a3e134e40223ac6
 comps appstream repodata/1b4fb640b3021d9061e1b21c5cb51636042973e72128e34eccc9eceb487fb025-comps.xml 1b4fb640b3021d9061e1b21c5cb51636042973e72128e34eccc9eceb487fb025
 comps crb repodata/62def1f9bd20e34d230e8929c9e45e997014877427fde6d8a712a7d7349dbf2b-comps.xml 62def1f9bd20e34d230e8929c9e45e997014877427fde6d8a712a7d7349dbf2b
@@ -91,9 +91,9 @@ rpm baseos Packages/gettext-envsubst-0.22.5-6.el10.x86_64_v2.rpm fc8056cd1047ea0
 rpm baseos Packages/gettext-libs-0.22.5-6.el10.x86_64_v2.rpm 74f2fa25353c96174a143fb1402f8a43b2285e59d7fd095f82a0193ad80c6201 679631
 rpm baseos Packages/gettext-runtime-0.22.5-6.el10.x86_64_v2.rpm 896b91c1684b056ece3653b2efc26a57b7d318520a38b57931fcf10475570285 127410
 rpm baseos Packages/glib2-2.80.4-22.el10_3.24.x86_64_v2.rpm 7c3b998e1a9e5964abceb0373c750d14f7615dde8569e9eea1cdcb45b97faba2 3183745
-rpm baseos Packages/glibc-2.39-147.el10_3.alma.1.x86_64_v2.rpm b7977baa3fc2a213eba664ec262681f43064a363dfd47e5154ffcc1ae36c5acc 2244874
-rpm baseos Packages/glibc-common-2.39-147.el10_3.alma.1.x86_64_v2.rpm 54c64ca5f0b852f6879cdba7857c7c4cb2d973d24d254231e6597470955d0a41 322065
-rpm baseos Packages/glibc-langpack-en-2.39-147.el10_3.alma.1.x86_64_v2.rpm a5d5dfc24ec23dfae548fd306e4c3a4e2189468f857e579781ff7a20f5c56e8e 663869
+rpm baseos Packages/glibc-2.39-147.el10_3.2.alma.1.x86_64_v2.rpm da2cddcf2522c76d405f79ffe1249863527d4826fce87effbed8998bb8666f37 2242719
+rpm baseos Packages/glibc-common-2.39-147.el10_3.2.alma.1.x86_64_v2.rpm 41d816697db518974445438f40994b63c2d7a8343712cc190f88116426b7d7c9 320190
+rpm baseos Packages/glibc-langpack-en-2.39-147.el10_3.2.alma.1.x86_64_v2.rpm 5c329f71283846ec08affbbf8aa3047d10e5063b9891ea977cc2f16a7db7c77c 661750
 rpm baseos Packages/gmp-6.2.1-12.el10.x86_64_v2.rpm 81105d98e319cb61f1d350a6e3f46dd085d0ef3bffd0cd455d28b02383da854f 322664
 rpm baseos Packages/gnutls-3.8.10-5.el10_2.x86_64_v2.rpm a483461a149e1b6afbe03f25417dab5c15d3c65f1ae979015635e28f9fdd6ff9 1622584
 rpm baseos Packages/gobject-introspection-1.79.1-7.el10.x86_64_v2.rpm bdc32530f59237b4c588ea24c1817ee47c5648f49c45cf784c6ef091baeb7c87 112796
@@ -341,4 +341,4 @@ rpm baseos Packages/xz-libs-5.6.2-5.el10.x86_64_v2.rpm ee1212976b5fe79a82886d45a
 rpm baseos Packages/yum-4.20.0-28.el10.alma.1.noarch.rpm 564b74c1ffa400c0ef390947f0c77bd547196d30de3e33c9a44612eb00f866df 91350
 rpm baseos Packages/zlib-ng-compat-2.2.3-3.el10_1.x86_64_v2.rpm eefbe56b0c95282bdc455187f0bd955435766568029bebf3fa991bbccaf163f4 78547
 rpm baseos Packages/zstd-1.5.5-9.el10_3.1.x86_64_v2.rpm fa1d4eeb401aaadc2332a751fbb9909ca04e42c9797edd0719ae5373dd449486 497108
-# Seal: d25adcf68b8127bb8bfec96fb6e04919ee77cf379cf8c754b959b5afefd3950a
+# Seal: 33a519e1e35267ea6f18fc73e182b7c4e6012432383143b5caad6300979d7bda
