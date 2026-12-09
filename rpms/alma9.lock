@@ -8,9 +8,9 @@
 #
 # The last line seals the rest: its SHA-256. A Renovate bump breaks the
 # seal, which marks the file stale until RPM lock rewrites it.
-repo baseos https://repo.almalinux.org/almalinux/9/BaseOS/x86_64/os/ 1796729050
-repo appstream https://repo.almalinux.org/almalinux/9/AppStream/x86_64/os/ 1796729044
-repo crb https://repo.almalinux.org/almalinux/9/CRB/x86_64/os/ 1796729070
+repo baseos https://repo.almalinux.org/almalinux/9/BaseOS/x86_64/os/ 1796809549
+repo appstream https://repo.almalinux.org/almalinux/9/AppStream/x86_64/os/ 1796809540
+repo crb https://repo.almalinux.org/almalinux/9/CRB/x86_64/os/ 1796809579
 repo epel https://dl.fedoraproject.org/pub/epel/9/Everything/x86_64/ 1796778686
 comps baseos repodata/f74e57c4e5ee833a2363573d34d74df811eef9470325f22db45fd4596baf22ec-comps.xml f74e57c4e5ee833a2363573d34d74df811eef9470325f22db45fd4596baf22ec
 comps appstream repodata/b750656791b1f3f9c857dafa47be1e28c5b0c0673255a0ffcfede303f4fed599-comps.xml b750656791b1f3f9c857dafa47be1e28c5b0c0673255a0ffcfede303f4fed599
@@ -89,9 +89,9 @@ rpm appstream Packages/gdisk-1.0.7-5.el9.x86_64.rpm a04a6c94274c7388090dfcefad1b
 rpm baseos Packages/gettext-0.21-8.el9.x86_64.rpm b2c20ab97df37bccdf0448ed14c6e281163fc4c7339dd9842559df3f385fff86 1144542
 rpm baseos Packages/gettext-libs-0.21-8.el9.x86_64.rpm 30d426bd3344d1d3f68dfbb298a63c8b1e58800f61feea91d5a20efdf40d0fa9 308852
 rpm baseos Packages/glib2-2.68.4-29.el9_9.2.x86_64.rpm 36bd017ad54be975960a8f46a100ff52a7c96341a46bea653f777f6207d8b48e 2736902
-rpm baseos Packages/glibc-2.34-290.el9_9.x86_64.rpm 6d0951f0e84df8f716f3f0736be376209a5c0cf9053aaa19e56a30b9b2e96401 2057688
-rpm baseos Packages/glibc-common-2.34-290.el9_9.x86_64.rpm a700f9f049e8429e0d208bbd9341d6fc0d4f269f673f11b48c67d17490d0c59b 306973
-rpm baseos Packages/glibc-langpack-en-2.34-290.el9_9.x86_64.rpm 6f17c649dd781f3bb9fdc329f9ef733cd8ab2523a9f17468808270505ac12f97 570188
+rpm baseos Packages/glibc-2.34-290.el9_9.2.x86_64.rpm 46056e929365bd9d6fdfc82abe0954a7da744e2017938ef7ade65cf6946789e5 2056592
+rpm baseos Packages/glibc-common-2.34-290.el9_9.2.x86_64.rpm 6c7e8cf6b9ef1ea549f79d0b7a75c351c42f9fdb0e0927bf820b3a432751b000 306052
+rpm baseos Packages/glibc-langpack-en-2.34-290.el9_9.2.x86_64.rpm e0e5222440bab3ff9e3839f9ba391f35e1355dc3c9ef8a7737a27236df1be68e 569506
 rpm baseos Packages/gmp-6.2.0-13.el9.x86_64.rpm babe0b1385e723476a216d5f4b72453e031c3d683b19344786c2bddf7203cb04 321876
 rpm baseos Packages/gnupg2-2.3.3-5.el9_7.x86_64.rpm fe27a1d9d51eff193083ef9028c9dfcfa5104e4bb772b31600bf3b03e91cca0f 2595800
 rpm baseos Packages/gnutls-3.8.10-9.el9_8.x86_64.rpm 02caf1d55060c9ece759e40a54188f5e0a6f555d650aa0d96fadb1e501bd50f4 1435530
@@ -124,10 +124,10 @@ rpm baseos Packages/json-c-0.14-11.el9.x86_64.rpm dbbd9ef69c75e2a21aae1b917f0506
 rpm baseos Packages/kbd-2.4.0-12.el9_8.x86_64.rpm e8adcab929bb7ec80aba2ddcbb4e9903472fba629714441aec1a167d5f78d5e3 391843
 rpm baseos Packages/kbd-legacy-2.4.0-12.el9_8.noarch.rpm 37368b49a8ca6b817a6dc68af7c589e5e893a866dc7efc1826d2718466be975e 513804
 rpm baseos Packages/kbd-misc-2.4.0-12.el9_8.noarch.rpm f296e7c7bd2f3bf4e746277ed6c357724abac605c47bec4f4232c6216a767384 1575583
-rpm baseos Packages/kernel-5.14.0-741.29.1.el9_9.x86_64.rpm 0c72e626f9a461463ac857136d8261518ee59ee234b6456be6c5b90afedbc091 913561
-rpm baseos Packages/kernel-core-5.14.0-741.29.1.el9_9.x86_64.rpm 1390c90c74b6ca7a4201e2a286700a4277e1ba14135207cbfd00b0f7a505072e 18202433
-rpm baseos Packages/kernel-modules-5.14.0-741.29.1.el9_9.x86_64.rpm 56362d40c2bd85ab986162adb6aad53c5cd2ca90057fd4f898e03254156418af 42393469
-rpm baseos Packages/kernel-modules-core-5.14.0-741.29.1.el9_9.x86_64.rpm 6372142ab8d58252a8c10f5ac1f160192d1a8e7992b37ffe5bdaaec031701a3d 32289541
+rpm baseos Packages/kernel-5.14.0-741.32.1.el9_9.x86_64.rpm dbf67779934b474931bb5e84715323ef90b2f460d600e4c71df87b05ac7d66fc 926709
+rpm baseos Packages/kernel-core-5.14.0-741.32.1.el9_9.x86_64.rpm 78dbf8ca77493a0c4437485b2a73b49f5dbfb8c3f1d3be571d6998a5357d5b13 18217181
+rpm baseos Packages/kernel-modules-5.14.0-741.32.1.el9_9.x86_64.rpm 8efc5a531790c0d3f53066673a265f33fe9ac843a472a2932cd7bb7d2ab3162a 42431645
+rpm baseos Packages/kernel-modules-core-5.14.0-741.32.1.el9_9.x86_64.rpm c3a0e83e42034b79b07cb1eab71fa2bc19068f0de64fade750f6ddbb6990a83f 32298205
 rpm baseos Packages/keyutils-1.6.3-1.el9.x86_64.rpm 1fdc912dc1d41759225d68e5a1367ce2578bdbadf71a15c1f6ff84e34ec32436 73166
 rpm baseos Packages/keyutils-libs-1.6.3-1.el9.x86_64.rpm b0f15b1712150c0634ebc4aba29671539dd9c94f2350190a83e34e678168d0ac 31528
 rpm baseos Packages/kmod-28-11.el9.x86_64.rpm ae46903bb4bedc7f39b368d946b172bf86a95c2631939bdb2db5cc8335058e81 123699
@@ -354,4 +354,4 @@ rpm baseos Packages/xz-libs-5.2.5-8.el9_9.1.x86_64.rpm ae121db95242bdb889ea6a6d1
 rpm baseos Packages/yum-4.14.0-37.el9.alma.1.noarch.rpm 98d6a8ca3bbf163d88137ca26ec53334eeba17cb3d819a47b6c649636f64279e 91031
 rpm baseos Packages/zlib-1.2.11-40.el9.x86_64.rpm 90d7d5d145c6d397645ffefdff40e3d2783e3bf3bfa7b6c1f089c2cad81a3191 92314
 rpm baseos Packages/zstd-1.5.5-1.el9_9.1.x86_64.rpm ab2f2298b5847e1faaab7b263f64d9dfa81df3a386dc7dd3163dd5b68b8df6ca 472589
-# Seal: b706ff8f52315f722a4682ee6da37c9db369f7b00bbb0003f37cdeb916e38f46
+# Seal: 6612304ed9e6dca785e88e36dc78ab0d3715d2555c237fcc065ef509a9201ffb
