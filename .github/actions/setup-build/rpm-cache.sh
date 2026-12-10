@@ -98,17 +98,9 @@ case "${cmd}" in
 
     complete=true
     out="$(mktemp -d)"
-    # The checkout's own rpm-lock.py, wherever its tree keeps it: releases
-    # tagged before the scripts moved into directories (v0.20261204.3 and
-    # earlier) have it at scripts/rpm-lock.py, and rebuild.yml still
-    # rebuilds them.
-    rpm_lock=scripts/build/rpm-lock.py
-    if [[ ! -f "${rpm_lock}" ]]; then
-      rpm_lock=scripts/rpm-lock.py
-    fi
     # A stale lockfile (a Renovate bump, before RPM lock rewrites it) is
     # still cached: RPM lock's run on it mostly locks the same packages.
-    if ! RPM_LOCK_ALLOW_STALE=1 RPM_CACHE="${cache}" python3 "${rpm_lock}" fetch "${image}" "${out}/${image}"; then
+    if ! RPM_LOCK_ALLOW_STALE=1 RPM_CACHE="${cache}" python3 scripts/build/rpm-lock.py fetch "${image}" "${out}/${image}"; then
       echo "::warning::Couldn't fetch every package rpms/${image}.lock locks; the RPM cache won't be saved"
       complete=false
     fi

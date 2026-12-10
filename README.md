@@ -297,10 +297,12 @@ What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
   inputs, and whether it will release (`scripts/repro/preview.py`). A build
   tooling change that changes an image fails the check unless the PR is
   labelled `image-change-expected`; after adding the label, re-run the failed
-  jobs. Until every push to main is in the ledger, main's build there is the
-  latest release's; when an input of that image changed on main since, the
-  preview can't tell what the PR alone did and only warns, so a green check
-  doesn't mean a tooling change was verified.
+  jobs. Main's build there is normally the PR base's own. When the base's
+  push run was replaced by a newer one or failed, it's the closest earlier
+  commit's; if an input of that image changed in between, the preview can't
+  tell what the PR alone did. It still holds a build tooling change that
+  changes the image (label it, or re-run once main's build of the base is in
+  the ledger) and only warns otherwise.
 - Every day, the Release check rebuilds the latest full release (never a
   `pre/` tag) from its tag through the Rebuild release workflow. That catches
   what a side-by-side build can't: anything that depends on the date, on the
@@ -311,8 +313,9 @@ What's guaranteed is checked only on GitHub's `ubuntu-26.04` runners with KVM:
   that moved. The same drift the next day doesn't comment again; a different
   one does, and a day whose rebuild matches again says so on the issue. Run
   the Rebuild release workflow by hand to rebuild any release from
-  v0.20261204.1 on, the first built with sealed RPM lockfiles (an older tag
-  fails at once); it fails if either image differs.
+  v0.20261206.0 on, the first built with sealed RPM lockfiles, pinned
+  `/etc/shadow` dates and today's script layout (an older tag fails at once);
+  it fails if either image differs.
 - The Release check workflow builds main's images on every push to main and
   daily, and compares them with the latest release. Every build goes into the
   image-digests ledger, so when an image differs from the release, the check
