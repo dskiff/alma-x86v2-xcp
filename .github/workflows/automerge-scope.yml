@@ -30,7 +30,7 @@ name: Automerge scope
 # file, so it can't change this one on a branch, while it could change any
 # script this ran (scripts/tests/test_automerge_scope.py cuts the step out
 # and runs it). It must report on every PR, since it's a required check on
-# main (see "package sources" in README.md): no paths filter. The verdict
+# main (see "one-time setup" in docs/maintaining.md): no paths filter. The verdict
 # depends on the files, the auto-merge state and the base, so turning
 # auto-merge on or off and editing the PR (a new base) run it again too.
 

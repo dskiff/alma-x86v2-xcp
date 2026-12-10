@@ -50,7 +50,7 @@ name: RPM lock push
 # only choose names that match release/inputs.toml's rule (alma<N>), and
 # each name's lockfile must match that branch's rpms/<image>.repos.
 #
-# Setting up the App and the environment: see "package sources" in README.md.
+# Setting up the App and the environment: see "one-time setup" in docs/maintaining.md.
 
 on:
   # Safe here for the reasons above: nothing from the branch or the run is
