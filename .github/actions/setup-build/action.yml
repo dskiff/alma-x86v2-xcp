@@ -2,9 +2,9 @@ name: Set up an image build
 description: >-
   Packer (the version devbox.json pins), QEMU, xfsprogs and LVM (the builds
   devbox.lock pins, through Nix), the other image tools from Ubuntu, KVM for
-  the runner user, Packer's plugins, and the locked RPMs, from the Actions
-  cache where it has them. What every workflow that builds an image needs
-  before it runs build.sh.
+  the runner user, Packer's plugins, the boot ISO and the locked RPMs, from
+  the Actions cache where it has them. What every workflow that builds an
+  image needs before it runs build.sh.
 
 inputs:
   working-directory:
@@ -194,6 +194,28 @@ runs:
       with:
         path: ${{ steps.rpm-key.outputs.path }}
         key: ${{ steps.rpm-key.outputs.key }}
+
+    # Packer's download cache, which holds the image's boot ISO, so a build
+    # doesn't fetch it from repo.almalinux.org again (one to five minutes).
+    # Keyed by the template's iso_checksum; Packer checks the cached ISO
+    # against it before using it, and downloads it itself on a miss. Saved
+    # when the job ends. Entries saved on main serve every branch and PR.
+    - name: ISO cache key
+      id: iso-key
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        IMAGE: ${{ inputs.image }}
+      run: |
+        checksum=$(grep -oE 'iso_checksum *= *"sha256:[0-9a-f]{64}"' "${IMAGE}.pkr.hcl" | grep -oE '[0-9a-f]{64}')
+        echo "key=iso-v2-${checksum}" >>"${GITHUB_OUTPUT}"
+
+    # A tag, as above.
+    - name: ISO cache
+      uses: actions/cache@v6.1.0 # zizmor: ignore[unpinned-uses]
+      with:
+        path: ~/.cache/packer
+        key: ${{ steps.iso-key.outputs.key }}
 
     # The runners support KVM, but /dev/kvm is root-only by default.
     - name: Enable KVM
