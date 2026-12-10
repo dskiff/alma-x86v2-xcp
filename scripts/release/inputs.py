@@ -54,8 +54,10 @@ the images by their files.
 
 images prints the table's images, the one list of them: space-separated, or
 with --json as a JSON array, which the workflows' matrices read with
-fromJSON(). Literal copies that have to stay (rpm-lock-push.yml's IMAGES)
-are checked against it by scripts/tests/test_image_list.py.
+fromJSON(). (RPM lock push takes its images from the lock run's
+artifacts instead: an image the lock run's matrix built.)
+scripts/tests/test_image_list.py fails if anything else
+names an image.
 """
 
 from __future__ import annotations

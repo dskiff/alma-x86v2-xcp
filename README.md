@@ -116,12 +116,15 @@ lock commit: when main moves ahead or a newer revision appears, it rebuilds
 the branch from main (dropping the lock commit), and RPM lock relocks it. The
 workflow also runs on a PR that changes what a build installs (the templates,
 the kickstarts or the CIS scan), so a new package lands in the lockfile with
-the change that needs it. That list of inputs is written three times (the
-workflow's path filter, its guard job, and the push workflow below), and
-`scripts/tests/test_lock_inputs.py` fails if the copies differ. Every locked
+the change that needs it. That list of inputs is written twice (the
+workflow's path filter, and `scripts/release/rpm-lock-run.sh is-input`, which
+its guard job and the push workflow below use), and
+`scripts/tests/test_lock_inputs.py` fails if the two differ. Every locked
 build checks that it installed exactly its lockfile's packages, whatever
 installed them (`scripts/build/rpm-lock.py check` on both lists, run by
-`scripts/build/finalize.sh`).
+`scripts/build/finalize.sh`), and fetches only from the repositories in
+`rpms/<image>.repos`: a lockfile whose repo lines name anything else fails
+the build, whoever committed it.
 
 The lockfile commit is made by a second workflow,
 `.github/workflows/rpm-lock-push.yml`, as a GitHub App rather than with the
@@ -131,19 +134,43 @@ normal `pull_request` run. A push with `GITHUB_TOKEN` starts them only once
 someone approves them, and runs started by `workflow_dispatch` aren't the PR's
 checks. The push workflow runs on `workflow_run`, so always as it is on
 `main`; the App's key is a secret of an environment that only `main` may use,
-so a workflow added or changed on a branch can't read it. It reads the
-branch and the lockfiles only through the API, checks the lockfiles' format
-and that their repositories are the branch's `rpms/<image>.repos`, and
-commits through the API, so GitHub signs the commit as the App's bot. A lock
-commit, like any push, dismisses the PR's approvals. On the lock commit, RPM
-lock skips its builds only if the head's lockfiles are byte for byte the
-named lock run's, for the same inputs; a lock that covered only some images
-builds again, so the failed image shows on the PR.
+so a workflow added or changed on a branch can't read it. The scripts it runs
+are checked out from the same commit of `main` (`github.workflow_sha`), never
+the branch; it reads the branch and the lockfiles only through the API. It
+has two jobs, so that the job with the key parses no file that a branch or a
+lock run produced. The first, with no secrets, takes the images the lock run
+uploaded a lockfile for (names that match `release/inputs.toml`'s rule,
+`alma<N>`), unzips each, and checks its format and seal and that its
+repositories are the branch's `rpms/<image>.repos`
+(`scripts/build/rpm-lock.py validate`). The second, in the environment,
+unpacks the first job's archive with GitHub's pinned download action,
+handles the lockfiles as opaque bytes checked against the first job's
+hashes, mints the App's token only if there's something to push, and
+commits through the API (`scripts/release/rpm-lock-run.sh push`), so GitHub
+signs the commit as the App's bot. If the first job were ever subverted by
+what it parses, the second would commit a lockfile nobody validated; what
+bounds that is the repositories check every locked build makes (above). A
+lock commit, like any push, dismisses the PR's approvals. On the lock
+commit, RPM lock skips its builds only if the head's lockfiles are byte for
+byte the named lock run's, for the same inputs; a lock that covered only
+some images builds again, so the failed image shows on the PR.
+
+Renovate's RPM PRs merge themselves and the App may update Renovate's
+branches, so the **Automerge scope** check (`automerge-scope.yml`, required
+on `main`) fails a Renovate PR that can merge itself, or that touches a
+lockfile, if it changes anything but `rpms/<image>.lock`. It's inline in the
+workflow because the App can't change a workflow file. What it leaves open:
+a lockfile still merges unreviewed, which can choose packages by digest but
+only from the repositories in `rpms/<image>.repos`, which such a PR can't
+change; and it reads only Renovate's branches (see what this doesn't
+protect, under reproducible builds).
 
 Each lockfile ends with a seal: the SHA-256 of the rest of the file, written
 by `scripts/build/rpm-lock.py lock`. Renovate's bump changes only the repository
 revisions, so it breaks the seal, and the lockfile is stale until RPM lock
-rewrites it. The Reproducibility check fails a head with a stale lockfile at
+rewrites it. An edit to `rpms/<image>.repos` (a repository added, removed or
+moved) makes it stale too, since a lockfile's repo lines must be exactly
+those. The Reproducibility check fails a head with a stale lockfile at
 once, without building (`scripts/build/rpm-lock.py sealed`): RPM lock's commit is
 about to replace it, and the builds run in full on that commit. A locked
 build refuses a stale lockfile too.
@@ -177,13 +204,16 @@ missing environment creates it, unrestricted):
    permission, **Contents: Read and write** (Metadata: Read comes with it).
    Never grant it **Workflows**: without it, its token can't put a workflow
    file on any ref. Install it on this repository only. Add it to no
-   ruleset's bypass list but the `renovate/*` one (step 1).
+   ruleset's bypass list but the `renovate/*` one (step 1). That bypass is
+   why step 6's check is required.
 4. Generate a private key for it. In the `rpm-lock` environment, add the
    PEM as the secret `RPM_LOCK_APP_PRIVATE_KEY` and the App's Client ID as
    the variable `RPM_LOCK_APP_CLIENT_ID`, and the App's slug (the last part
    of its public page's URL) as the variable `RPM_LOCK_APP_SLUG`.
 5. If an Actions policy limits who can trigger workflows, add the App's bot
    (`<slug>[bot]`) to its allowed actors, as for Renovate.
+6. Add **Automerge scope** to `main`'s ruleset's required status checks,
+   once the workflow is on `main`.
 
 Upstream keeps old packages only for a while: AlmaLinux moves them to
 vault.almalinux.org at each point release, and EPEL drops a package's old
@@ -212,39 +242,33 @@ name, and so does CI's kickstart check (`almaN` is checked as RHEL N).
 `release/inputs.toml`'s `images` is the one list of images. The workflows'
 matrices read it (`scripts/release/inputs.py images`), `build.sh` and
 `common.pkr.hcl` find the images by their files, and CI checks the two agree
-(`inputs.py check`, and `scripts/tests/test_image_list.py` for the one list
-that has to stay literal, below). Adding one takes two PRs:
+(`inputs.py check`, and `scripts/tests/test_image_list.py`, which fails if
+anything else names an image). RPM lock pushes a lockfile for each image
+the lock run's matrix built, which reads the list, so adding an image takes
+one PR:
 
-1. **Name it in RPM lock push.** Add the image to `IMAGES` in
-   `.github/workflows/rpm-lock-push.yml`, on its own, and merge that first.
-   That workflow runs as it is on `main` (see [package sources](#package-sources)),
-   and it only commits the lockfiles of the images it names, so the image's
-   first lockfile can only be pushed to the next PR once `main` has it. The
-   list may name more images than `release/inputs.toml`, so this PR passes
-   CI on its own.
-2. **Add the image**, in one PR:
-   - `<image>.pkr.hcl`, copied from the nearest one: the `source` and
-     `build` names, `iso_url` and `iso_checksum`, `output_directory`
-     (`output/alma_<major>_...`), the SCAP datastream and the paths that name
-     the image.
-   - `http/<image>.ks.pkrtpl`, its kickstart.
-   - `rpms/<image>.repos`, its package repositories. Not a lockfile: RPM lock
-     writes the first one.
-   - The image in `release/inputs.toml`'s `images`. The class table's
-     `{image}` entries then cover its files.
-   - For a new major release, its signing key in `keys/` and its fingerprint
-     in `verify-iso.sh`, and a row in the table under package sources.
+- `<image>.pkr.hcl`, copied from the nearest one: the `source` and
+  `build` names, `iso_url` and `iso_checksum`, `output_directory`
+  (`output/alma_<major>_...`), the SCAP datastream and the paths that name
+  the image.
+- `http/<image>.ks.pkrtpl`, its kickstart.
+- `rpms/<image>.repos`, its package repositories. Not a lockfile: RPM lock
+  writes the first one.
+- The image in `release/inputs.toml`'s `images`. The class table's
+  `{image}` entries then cover its files.
+- For a new major release, its signing key in `keys/` and its fingerprint
+  in `verify-iso.sh`, and a row in the table under package sources.
 
-   On that PR, Reproducible fails at once: the image has no lockfile, which
-   counts as stale. RPM lock builds it from the floating repositories (the
-   build setup skips the RPM cache, which has nothing for it) and RPM lock
-   push commits `rpms/<image>.lock`, and Reproducible then runs in full on
-   that commit. Its preview can't compare the new image with anything (main's
-   ledger has no build of it) and says so.
+On that PR, Reproducible fails at once: the image has no lockfile, which
+counts as stale. RPM lock builds it from the floating repositories (the
+build setup skips the RPM cache, which has nothing for it) and RPM lock
+push commits `rpms/<image>.lock`, and Reproducible then runs in full on
+that commit. Its preview can't compare the new image with anything (main's
+ledger has no build of it) and says so.
 
-   To make the lockfile by hand instead: `RPM_LOCK=0 ./build.sh <image>`,
-   then `python3 scripts/build/rpm-lock.py lock <image>` with the build's
-   `build-evidence/packages.txt` and `build-only-packages.txt`.
+To make the lockfile by hand instead: `RPM_LOCK=0 ./build.sh <image>`,
+then `python3 scripts/build/rpm-lock.py lock <image>` with the build's
+`build-evidence/packages.txt` and `build-only-packages.txt`.
 
 Once it merges, the Release check builds the new image with the others. The
 latest release doesn't have it, so it's new: that releases (every release
@@ -404,7 +428,21 @@ What this doesn't protect:
   has none. The tag is protected; what users download is protected only once
   the release is published, and so immutable.
 - Old commits. Re-running an old run on `main` runs that commit's scripts,
-  with the key, and anyone with write access can re-run.
+  with the key, and anyone with write access can re-run. The same goes for
+  RPM lock push and the RPM lock App's key.
+- Which branch the RPM lock App pushes to. Anyone with write access can run
+  RPM lock on any branch, Renovate's included, and RPM lock push then
+  commits that run's lockfiles there: the lockfiles of a run of the workflow
+  at `.github/workflows/rpm-lock.yml` with that head branch, which for a PR
+  is the base's copy of the file wherever the head doesn't change it. They
+  still pass `validate`, and every build holds them to the branch's
+  `rpms/<image>.repos`.
+- Other people's PR branches. The RPM lock App's token can write any branch
+  no ruleset covers, and RPM lock push commits to PR branches as a matter of
+  course; `main` needs no approval, so a PR with auto-merge on merges
+  whatever lands on it after its author last looked. Automerge scope reads
+  only Renovate's branches, so a green Automerge scope on a person's PR says
+  nothing about this.
 - `pre/` tags. Any branch can create them, and no one can delete them; junk
   ones only use up pre-release numbers.
 

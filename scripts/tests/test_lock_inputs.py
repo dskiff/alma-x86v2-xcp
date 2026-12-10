@@ -1,12 +1,11 @@
-"""The RPM lock inputs are listed three times; this checks the lists agree.
+"""The RPM lock inputs are listed twice; this checks the lists agree.
 
-- rpm-lock.yml's on.pull_request.paths (GitHub's path filter syntax),
-- the is_input() shell function in rpm-lock.yml's guard job,
-- the is_input() shell function in rpm-lock-push.yml's plan step.
+- rpm-lock.yml's on.pull_request.paths (GitHub's path filter syntax), which
+  must stay literal YAML,
+- the is_input() shell function in scripts/release/rpm-lock-run.sh, which
+  rpm-lock.yml's guard job and rpm-lock-push.yml use.
 
-The push workflow runs from main with an App token and checks nothing out,
-so its copy stays inline, and the paths filter must stay literal YAML. This
-test only reads the workflows.
+It also checks that neither workflow keeps a copy of its own.
 
 Run: python3 -m unittest discover -s scripts/tests
 """
@@ -22,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = ROOT / ".github" / "workflows" / "rpm-lock.yml"
 PUSH = ROOT / ".github" / "workflows" / "rpm-lock-push.yml"
+RUN = ROOT / "scripts" / "release" / "rpm-lock-run.sh"
 
 GLOB_CHARS = set("*?[]{}!")
 
@@ -45,7 +45,7 @@ def paths_filter(text: str) -> list[str]:
 
 
 def is_input_source(text: str) -> str:
-    """The text of the one is_input() function in a workflow."""
+    """The text of the one is_input() function in a file."""
     found = re.findall(r"^( *)is_input\(\) \{\n(.*?)^\1\}\n", text, re.M | re.S)
     if len(found) != 1:
         raise ValueError(f"expected one is_input(), found {len(found)}")
@@ -56,7 +56,7 @@ def is_input_source(text: str) -> str:
 def is_input_filter(source: str) -> list[str]:
     """is_input()'s case arms, as GitHub path filters.
 
-    Only the shape both copies use is understood, so that a reworded copy
+    Only the shape the function has is understood, so that a reworded copy
     fails here instead of comparing wrongly: arms returning 0 for literal
     paths or `dir/*` (any depth, as a bash case glob), then a `*/*) return
     1` arm, then arms returning 0 for root-level globs, then `return 1`.
@@ -112,52 +112,43 @@ def sample_paths(filters: list[str]) -> list[str]:
 class LockInputsTest(unittest.TestCase):
     def setUp(self):
         self.lock_text = LOCK.read_text()
-        self.push_text = PUSH.read_text()
+        self.run_text = RUN.read_text()
 
     def test_lists_agree(self):
         paths = paths_filter(self.lock_text)
-        guard = is_input_filter(is_input_source(self.lock_text))
-        push = is_input_filter(is_input_source(self.push_text))
+        run = is_input_filter(is_input_source(self.run_text))
         self.assertEqual(len(paths), len(set(paths)), "duplicate paths entry")
-        self.assertEqual(
-            sorted(guard), sorted(paths), "rpm-lock.yml guard is_input() differs from on.pull_request.paths"
-        )
-        self.assertEqual(sorted(push), sorted(paths), "rpm-lock-push.yml is_input() differs from rpm-lock.yml's paths")
+        self.assertEqual(sorted(run), sorted(paths), "rpm-lock-run.sh is_input() differs from rpm-lock.yml's paths")
+
+    def test_no_copy_in_the_workflows(self):
+        for path in (LOCK, PUSH):
+            with self.subTest(path=path.name):
+                self.assertNotIn("is_input()", path.read_text(), "use scripts/release/rpm-lock-run.sh is-input")
 
     @unittest.skipUnless(shutil.which("bash"), "needs bash")
     def test_is_input_matches_paths_filter(self):
-        """Runs each is_input() on sample paths, to check the translation above."""
+        """Runs rpm-lock-run.sh is-input on sample paths, to check the translation above."""
         paths = paths_filter(self.lock_text)
         matchers = [github_glob(p) for p in paths]
         samples = sample_paths(paths)
         want = [any(m.fullmatch(s) for m in matchers) for s in samples]
         self.assertIn(True, want)
         self.assertIn(False, want)
-        for name, text in (("rpm-lock.yml", self.lock_text), ("rpm-lock-push.yml", self.push_text)):
-            script = is_input_source(text) + 'for p in "$@"; do if is_input "$p"; then echo 1; else echo 0; fi; done\n'
-            out = subprocess.run(
-                ["bash", "-c", script, "bash", *samples], capture_output=True, text=True, check=True
-            ).stdout.split()
-            got = [x == "1" for x in out]
-            diff = [s for s, w, g in zip(samples, want, got, strict=True) if w != g]
-            self.assertEqual(diff, [], f"{name} is_input() and the paths filter disagree on these paths")
+        got = []
+        for s in samples:
+            rc = subprocess.run(["bash", str(RUN), "is-input", s], env={"PATH": "/usr/bin:/bin"}).returncode
+            self.assertIn(rc, (0, 1), f"is-input {s!r} failed")
+            got.append(rc == 0)
+        diff = [s for s, w, g in zip(samples, want, got, strict=True) if w != g]
+        self.assertEqual(diff, [], "rpm-lock-run.sh is-input and the paths filter disagree on these paths")
 
     def test_detects_drift(self):
         """Each list, changed alone, fails the comparison."""
-        cases = {
-            "paths": lambda t: t.replace('      - "scripts/guest/cis-scan.sh"\n', "", 1),
-            "guard": lambda t: t.replace("| scripts/guest/cis-scan.sh |", "|", 1),
-        }
-        for name, mutate in cases.items():
-            with self.subTest(list=name):
-                broken = mutate(self.lock_text)
-                self.assertNotEqual(broken, self.lock_text)
-                paths = paths_filter(broken)
-                guard = is_input_filter(is_input_source(broken))
-                self.assertNotEqual(sorted(paths), sorted(guard))
-        push = self.push_text.replace("| http/* |", "| http/* | kickstart/* |", 1)
-        self.assertNotEqual(push, self.push_text)
-        self.assertNotEqual(sorted(is_input_filter(is_input_source(push))), sorted(paths_filter(self.lock_text)))
+        paths = paths_filter(self.lock_text.replace('      - "scripts/guest/cis-scan.sh"\n', "", 1))
+        self.assertNotEqual(sorted(paths), sorted(is_input_filter(is_input_source(self.run_text))))
+        run = self.run_text.replace("| http/* |", "| http/* | kickstart/* |", 1)
+        self.assertNotEqual(run, self.run_text)
+        self.assertNotEqual(sorted(is_input_filter(is_input_source(run))), sorted(paths_filter(self.lock_text)))
 
     def test_rejects_unknown_shape(self):
         for arm in ("*.ks) return 0 ;;", "http/*/x) return 0 ;;", "foo) return 1 ;;"):

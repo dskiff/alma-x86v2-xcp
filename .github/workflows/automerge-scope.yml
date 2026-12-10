@@ -1,0 +1,108 @@
+name: Automerge scope
+
+# Keeps what a Renovate PR can merge without a person to the lockfiles.
+#
+# Renovate's RPM repository PRs (renovate/rpm-repositories) merge themselves
+# once main's required checks pass, and main needs no approval. The RPM lock
+# App may update Renovate's branches (it pushes the lock commit there), so
+# without this check, whatever that App pushed, or anyone holding its token
+# for the hour it lasts, would merge unreviewed: any file but a workflow
+# (the App has no Workflows permission), including scripts that later run
+# with the release App's key.
+#
+# So a Renovate PR that will or may merge itself, or that touches a lockfile,
+# must change nothing but rpms/<image>.lock. Renovate's other PRs (tool,
+# action and ISO bumps) don't touch lockfiles and don't merge themselves, so
+# this passes them; a person reviews those.
+#
+# What it leaves open, on purpose:
+# - A lockfile still merges unreviewed. Every locked build holds its
+#   repositories to rpms/<image>.repos (scripts/build/rpm-lock.py read_lock),
+#   which this check keeps such a PR from changing, so what's left is which
+#   packages, by digest, from repositories a person reviewed.
+# - Only renovate/* heads are read. The App's token can also push to any
+#   person's PR branch that no ruleset covers, and RPM lock push does so as a
+#   matter of course, so a person's PR with auto-merge on merges whatever
+#   lands on it after they last looked. A green check here says nothing
+#   about such a PR.
+#
+# The check is inline on purpose: the RPM lock App can't change a workflow
+# file, so it can't change this one on a branch, while it could change any
+# script this ran (scripts/tests/test_automerge_scope.py cuts the step out
+# and runs it). It must report on every PR, since it's a required check on
+# main (see "package sources" in README.md): no paths filter. The verdict
+# depends on the files, the auto-merge state and the base, so turning
+# auto-merge on or off and editing the PR (a new base) run it again too.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, auto_merge_enabled, auto_merge_disabled]
+
+permissions: {}
+
+jobs:
+  scope:
+    name: Automerge scope
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read # the PR's files and auto-merge state
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_REF: ${{ github.head_ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Only lockfiles, if it can merge itself
+        run: |
+          if [[ "${HEAD_REF}" != renovate/* ]]; then
+            echo "Not a Renovate branch: nothing to check."
+            exit 0
+          fi
+          repo="repos/${GITHUB_REPOSITORY}"
+          # Read now, not from the event, so that a re-run sees the PR as it
+          # is; then the head must still be the commit this run reports on.
+          pr="$(gh api "${repo}/pulls/${PR}")"
+          if ! count="$(jq -er '.changed_files | numbers' <<<"${pr}")"; then
+            echo "::error::GitHub didn't say how many files the PR changes."
+            exit 1
+          fi
+          # GitHub lists at most 3000 of a PR's files.
+          if [[ "${count}" -ge 3000 ]]; then
+            echo "::error::${count} changed files: too many to check."
+            exit 1
+          fi
+          # Names only, and never on a command line: a page with its patches
+          # can be longer than one argument may be. A failed call fails the
+          # step here.
+          names="$(mktemp)"
+          for ((page = 1; (page - 1) * 100 < count; page++)); do
+            gh api "${repo}/pulls/${PR}/files?per_page=100&page=${page}" \
+              --jq '.[] | {filename, previous_filename}' >>"${names}"
+          done
+          if [[ "$(gh api "${repo}/pulls/${PR}" --jq .head.sha)" != "${HEAD_SHA}" ]]; then
+            echo "::error::The PR's head moved on from ${HEAD_SHA}; its own run checks the new one."
+            exit 1
+          fi
+          # Each name is tested whole, in jq, so a newline in one can't make
+          # it two. \A and \z: jq's $ also matches before a final newline. A
+          # rename counts as both its names.
+          lock='\Arpms/alma[0-9]+\.lock\z'
+          verdict="$(jq -cs --arg lock "${lock}" --argjson count "${count}" '
+            if length != $count then error("GitHub listed \(length) of \($count) files") else . end
+            | [.[] | .filename, (.previous_filename // empty)]
+            | {touches_lock: any(.[]; test($lock)), other: map(select(test($lock) | not))}' "${names}")"
+          automerge="$(jq -r '.auto_merge != null' <<<"${pr}")"
+          if [[ "${HEAD_REF}" != renovate/rpm-repositories && "${automerge}" != true && "$(jq -r .touches_lock <<<"${verdict}")" != true ]]; then
+            echo "Doesn't merge itself and touches no lockfile: a person reviews it."
+            exit 0
+          fi
+          other="$(jq -c .other <<<"${verdict}")"
+          if [[ "${other}" != '[]' ]]; then
+            echo "::error::A Renovate PR that can merge itself or relocks may change only rpms/<image>.lock; this one also changes: ${other}"
+            exit 1
+          fi
+          echo "Only lockfiles."

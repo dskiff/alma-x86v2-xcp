@@ -8,6 +8,7 @@
 # Environment:
 #   APP_CLIENT_ID    the App's Client ID (mint)
 #   APP_PRIVATE_KEY  the App's private key, PEM (mint)
+#   APP_SLUG         optional: fail unless the key is this App's (mint)
 #   TOKEN            the token to revoke (revoke)
 #   GITHUB_REPOSITORY, GITHUB_API_URL, GITHUB_OUTPUT  set by Actions
 #
@@ -18,14 +19,16 @@
 # the token reach curl through a pipe too, never on a command line, where
 # other processes could read them. Revoke the token when done.
 #
-# Used for the release App (see "reproducible builds" in README.md), whose
-# token may write tags and the image-digests branch, which rulesets protect
-# from everyone else. Only jobs in the release environment, which main alone
-# may use, have its key.
-#
-# .github/workflows/rpm-lock-push.yml mints the RPM lock App's token the
-# same way, inline: it checks nothing out, so it can't run this script. A
-# change to one belongs in the other.
+# Used for two Apps, each key a secret of an environment that only main may
+# use:
+# - the release App (see "reproducible builds" in README.md), whose token
+#   may write tags and the image-digests branch, which rulesets protect from
+#   everyone else;
+# - the RPM lock App (see "package sources"), whose token may update
+#   Renovate's branches, whose RPM PRs merge themselves. RPM lock push runs
+#   this file from main's commit (github.workflow_sha), with APP_SLUG set.
+# Both keys pass through this file: review a change to it as a change to
+# both Apps' jobs.
 
 # No -x: xtrace would print the key's PEM, the JWT and the token as it
 # expands them, with only the Actions log's masking between them and the log.
@@ -72,6 +75,19 @@ header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
 payload=$(jq -cn --arg iss "${APP_CLIENT_ID}" --argjson now "${now}" '{iat: ($now - 60), exp: ($now + 540), iss: $iss}' | b64url)
 signature=$(printf '%s.%s' "${header}" "${payload}" | openssl dgst -sha256 -sign <(key) -binary | b64url)
 jwt="${header}.${payload}.${signature}"
+
+# The RPM lock workflows recognise the App's own commits by its bot's name,
+# so a key that's another App's would make every later push stand down.
+if [[ -n "${APP_SLUG:-}" ]]; then
+  if ! slug=$(call "${jwt}" "${api_url}/app" | jq -er .slug); then
+    echo "::error::Couldn't read the App this key belongs to. A 401 above means the key isn't the App's whose Client ID is ${APP_CLIENT_ID}." >&2
+    exit 1
+  fi
+  if [[ "${slug}" != "${APP_SLUG}" ]]; then
+    echo "::error::The App's slug is ${slug}, not ${APP_SLUG}: the key and the slug are different Apps'." >&2
+    exit 1
+  fi
+fi
 
 if ! installation=$(call "${jwt}" "${api_url}/repos/${GITHUB_REPOSITORY}/installation" | jq -er .id); then
   echo "::error::Couldn't find the App's installation on ${GITHUB_REPOSITORY}. A 404 above means the App isn't installed on it, or the Client ID is another App's." >&2
