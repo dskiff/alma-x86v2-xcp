@@ -81,9 +81,10 @@ the images and docs/maintaining.md covers repo setup; this file is for working i
   explain any change by its classes: packages, ISO and image definition
   release; build tooling holds unless its PR had `image-change-expected`;
   anything else is drift. If every change is explained, it calls
-  **Release** (`release.yml`) in the same run, which rebuilds and publishes
-  only if each image matches the check's bytes, only from main's head, and
-  only if the latest release is still the one compared against. Rules live
+  **Release** (`release.yml`) in the same run, which publishes the check's
+  own builds (packed by `scripts/release/package.sh`, then boot-tested)
+  without building again, only from main's head, and only if the latest
+  release is still the one compared against. Rules live
   in `scripts/release/check.py`.
 - Holds, drift and broken builds don't release; each keeps one issue open
   (labels `release-held`, `drift`, `build-broken`), and an open drift issue

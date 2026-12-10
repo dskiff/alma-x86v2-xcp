@@ -15,11 +15,9 @@
 # their first argument: check and latest can't be dates.
 #
 # This file owns the pattern. The scripts and workflows call check or latest
-# rather than keep their own copy, except where they can't run it; those
-# copies are checked against this file by scripts/tests/test_release_version.py:
-#   - scripts/release/ledger.py RELEASE_TAG (Python: validates ledger entries)
-#   - common.pkr.hcl, variable "release" (Packer's own validation, of a
-#     version: the tag less pre/)
+# rather than keep their own copy, except where they can't run it: the copy in
+# scripts/release/ledger.py RELEASE_TAG (Python: validates ledger entries) is
+# checked against this file by scripts/tests/test_release_version.py.
 #
 # Versions are SemVer: v0.<date>.<patch>. The major is the scheme's version, so
 # a later scheme starts at v1 and sorts above every tag of this one. The patch

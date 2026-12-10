@@ -174,13 +174,10 @@ jobs:
             --pattern "${IMAGE}-*-${VERSION}.SHA256SUMS" --pattern "${IMAGE}-*-${VERSION}.evidence.tar.gz"
           ls -l "${assets}"
 
-      # As release.yml builds it, release variable included (it goes only into
-      # the build evidence's build_info.yaml): the release's tree, with this
-      # commit's build step.
+      # The release's tree, with this commit's build step.
       - name: Build
         id: build
         env:
-          PKR_VAR_release: ${{ env.VERSION }}
           FINALIZE_REQUIRE_NORMALIZE: "1"
         run: tools/scripts/repro/ci-build.sh "${IMAGE}" --src src
 

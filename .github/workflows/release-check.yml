@@ -27,10 +27,10 @@ name: Release check
 #
 # When the outcome releases (an explained change, or a manual run's approve
 # reason), the release job calls the Release workflow (release.yml) in this
-# same run. Its build of each image has to give the .vhd this run's build
-# did, or nothing is published. It releases only when this run's commit is
-# still main's head: otherwise a newer run is due, and releases that
-# commit, this one's change included. The Release workflow releases only if
+# same run, which publishes this run's build of each image (the build job
+# packs it), the .vhd this run judged. It releases only when this run's
+# commit is still main's head: otherwise a newer run is due, and releases
+# that commit, this one's change included. The Release workflow releases only if
 # the latest release is still the one this run compared against.
 #
 # Runs stay green unless a build fails (main's, the daily rebuild of the tag,
@@ -190,8 +190,7 @@ jobs:
         with:
           image: ${{ matrix.image }}
 
-      # As release.yml builds, without the release variable, which goes only
-      # into the build evidence's build_info.yaml.
+      # The build a release from this run publishes.
       - name: Build
         id: build
         env:
@@ -217,6 +216,27 @@ jobs:
           path: ${{ runner.temp }}/snapshot/
           retention-days: 30
           if-no-files-found: error
+
+      # What a release ships of this build (scripts/release/package.sh): if
+      # this run releases, the Release workflow publishes this build rather
+      # than building the commit again. A few hundred MB, kept only as long
+      # as a re-run of the release might need it. Fails when the image
+      # installed a newer AlmaLinux than its ISO's, which needs an ISO bump
+      # before it can release.
+      - name: Pack
+        env:
+          BUILD_DIR: ${{ steps.build.outputs.dir }}
+        run: scripts/release/package.sh pack "${BUILD_DIR}" "${IMAGE}" "${RUNNER_TEMP}/pack"
+
+      - name: Upload the pack
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-${{ matrix.image }}
+          path: ${{ runner.temp }}/pack/
+          retention-days: 3
+          if-no-files-found: error
+          # Already zstd-compressed.
+          compression-level: 0
 
   # The daily drift check: the release's tag, rebuilt on today's runner,
   # has to give its published bytes. Not on a push: it's the slow part, and
