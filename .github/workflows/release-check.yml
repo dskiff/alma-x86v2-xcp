@@ -33,8 +33,8 @@ name: Release check
 # that commit, this one's change included. The Release workflow releases only if
 # the latest release is still the one this run compared against.
 #
-# Runs stay green unless a build fails (main's, the daily rebuild of the tag,
-# or the release's) or the check itself breaks. Drift and a held release
+# Runs stay green unless a build job fails (main's build or its pack, or the
+# daily rebuild of the tag), the release fails, or the check itself breaks. Drift and a held release
 # are warnings, and the issues above.
 
 on:
@@ -216,13 +216,16 @@ jobs:
           path: ${{ runner.temp }}/snapshot/
           retention-days: 30
           if-no-files-found: error
+          # A re-run of a job that failed after this step (Pack) uploads it again.
+          overwrite: true
 
       # What a release ships of this build (scripts/release/package.sh): if
       # this run releases, the Release workflow publishes this build rather
-      # than building the commit again. A few hundred MB, kept only as long
-      # as a re-run of the release might need it. Fails when the image
-      # installed a newer AlmaLinux than its ISO's, which needs an ISO bump
-      # before it can release.
+      # than building the commit again. Fails when the image installed a
+      # different AlmaLinux than its ISO's, or the .vhd.zst is too big to
+      # publish; check.py then calls the build broken, so nothing is tagged.
+      # After the snapshot, so the ledger still records a build that
+      # finished.
       - name: Pack
         env:
           BUILD_DIR: ${{ steps.build.outputs.dir }}
@@ -231,10 +234,15 @@ jobs:
       - name: Upload the pack
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: release-${{ matrix.image }}
+          name: pack-${{ matrix.image }}
           path: ${{ runner.temp }}/pack/
+          # A few hundred MB per image. Release reads it in this same run;
+          # three days covers re-running a failed release's jobs. A re-run
+          # after that fails at its download, and the next push or daily run
+          # decides (and packs) again.
           retention-days: 3
           if-no-files-found: error
+          overwrite: true
           # Already zstd-compressed.
           compression-level: 0
 
@@ -388,8 +396,9 @@ jobs:
         run: python3 scripts/release/check.py alert "${RUNNER_TEMP}/outcome.json"
 
       # What the release job needs: whether to release, the reasons for the
-      # notes, and each image's .vhd from this run's build, which the
-      # release's build has to match.
+      # notes, and each image's .vhd SHA-256 and content digest from this
+      # run's build: the Release workflow publishes this run's pack of each
+      # image only if it has those digests.
       - name: Outcome
         id: act
         env:
@@ -407,7 +416,7 @@ jobs:
             same | release | approved) echo "::notice::${message}" ;;
             *) echo "::warning::${message}" ;;
           esac
-          expect="$(jq -c '[.images[] | select(.build) | {key: .image, value: .build.vhd_sha256}] | from_entries' "${outcome_json}")"
+          expect="$(jq -c '[.images[] | select(.build) | {key: .image, value: {vhd_sha256: .build.vhd_sha256, content_digest: .build.content_digest}}] | from_entries' "${outcome_json}")"
           # A random delimiter, so a reason can't end the value early.
           delimiter="EOF_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
           {
