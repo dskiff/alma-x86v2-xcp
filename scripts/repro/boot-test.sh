@@ -34,7 +34,11 @@ printf 'instance-id: boot-test\nlocal-hostname: boot-test\n' >"${work}/meta-data
 mkfs.vfat -n CIDATA -C "${work}/seed.img" 2048 >/dev/null
 mcopy -i "${work}/seed.img" "${work}/user-data" "${work}/meta-data" ::
 
-qemu-img create -q -f qcow2 -b "${vhd}" -F vpc "${work}/overlay.qcow2"
+# zstd rather than qcow2's default zlib for the compressed clusters
+# stale-fill.py writes: the junk covers most of the 20 GiB disk, and zlib
+# took about two minutes to compress it on a runner; zstd, about a quarter
+# of that.
+qemu-img create -q -f qcow2 -o compression_type=zstd -b "${vhd}" -F vpc "${work}/overlay.qcow2"
 # Boot as XCP-ng would after importing the VHD onto storage it doesn't zero:
 # every block the VHD leaves out reads as junk rather than zeros.
 python3 "$(dirname "$0")/stale-fill.py" "${vhd}" "${work}/overlay.qcow2"

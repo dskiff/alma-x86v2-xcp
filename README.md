@@ -224,6 +224,9 @@ Actions cache, keyed by their digests, so a release tag still rebuilds there
 while its entry lasts. GitHub evicts an entry after 7 days unused, or the least
 recently used once the repository's cache passes 10 GB (about 270 MB per image
 and lockfile), so a tag that hasn't been built for a week may not be cached.
+The build setup keeps each image's boot ISO there too, keyed by its SHA-256,
+in Packer's own download cache, so a build doesn't download it again
+(`.github/actions/setup-build/iso-cache.sh`).
 
 | Image | Packages from |
 |---|---|
