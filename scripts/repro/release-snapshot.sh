@@ -9,7 +9,7 @@
 # directory without its .vhd: the build evidence, the content digest and the
 # build's own SHA256SUMS and the runner's details (runner.txt). The .vhd's
 # digest comes from the SHA256SUMS asset, so nothing here needs the multi-GB
-# image. Every release Rebuild supports (v0.20261204.1 and later, see
+# image. Every release Rebuild supports (v0.20261206.0 and later, see
 # .github/workflows/rebuild.yml) has all of these.
 
 set -eux -o pipefail
