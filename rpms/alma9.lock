@@ -8,8 +8,8 @@
 #
 # The last line seals the rest: its SHA-256. A Renovate bump breaks the
 # seal, which marks the file stale until RPM lock rewrites it.
-repo baseos https://repo.almalinux.org/almalinux/9/BaseOS/x86_64/os/ 1796850139
-repo appstream https://repo.almalinux.org/almalinux/9/AppStream/x86_64/os/ 1796850128
+repo baseos https://repo.almalinux.org/almalinux/9/BaseOS/x86_64/os/ 1796906366
+repo appstream https://repo.almalinux.org/almalinux/9/AppStream/x86_64/os/ 1796906355
 repo crb https://repo.almalinux.org/almalinux/9/CRB/x86_64/os/ 1796850170
 repo epel https://dl.fedoraproject.org/pub/epel/9/Everything/x86_64/ 1796863237
 comps baseos repodata/f74e57c4e5ee833a2363573d34d74df811eef9470325f22db45fd4596baf22ec-comps.xml f74e57c4e5ee833a2363573d34d74df811eef9470325f22db45fd4596baf22ec
@@ -241,9 +241,9 @@ rpm appstream Packages/openscap-scanner-1.3.16-1.el9_9.alma.1.x86_64.rpm eb2c99f
 rpm baseos Packages/openssh-9.9p1-17.el9_9.alma.1.x86_64.rpm fb9d582f61560c668900aa10b4b398cad7cf49e03f3657ea80ae8b450525e717 433658
 rpm baseos Packages/openssh-clients-9.9p1-17.el9_9.alma.1.x86_64.rpm e85a6a0983c11e60ccc6d97ab0f87a31a7cf1ab51545164d5ffcc6efa7ae0680 789324
 rpm baseos Packages/openssh-server-9.9p1-17.el9_9.alma.1.x86_64.rpm b0644b08d62890f3515057b2c772980010aa08e00f43b1424cdf0b33fc06f5a8 559804
-rpm baseos Packages/openssl-3.5.9-1.el9_9.x86_64.rpm 1c8584edc9be1c55e6ce0863f418e6f269d515835c9e8c1a26f30629f659cfae 1489512
-rpm baseos Packages/openssl-fips-provider-3.5.9-1.el9_9.x86_64.rpm 8239d4c4b6807bacf99f096a8ac2d80279ce9ee2f37ca95177696292384a8ff9 835268
-rpm baseos Packages/openssl-libs-3.5.9-1.el9_9.x86_64.rpm eb84165f8d20afa3aa122c630725c0059ff4a2bc6aa0be599ff5be45d7218d1a 2422848
+rpm baseos Packages/openssl-3.5.10-1.el9_9.x86_64.rpm f23291d116d647b55fead77b29656d412038b92696deae7fda0b74bd783f9c1f 1491687
+rpm baseos Packages/openssl-fips-provider-3.5.10-1.el9_9.x86_64.rpm 8667883e60b058b9e5d5755e6682aad26a7051be1a855f9d1508330ec64a4740 836911
+rpm baseos Packages/openssl-libs-3.5.10-1.el9_9.x86_64.rpm 9dda41750bf1ba8e124a9d5213a7fceb1e434ec49b9b6b2cf2ca043ceb5c5855 2428974
 rpm baseos Packages/os-prober-1.77-12.el9_5.x86_64.rpm 82f06983d4eea5ee16cce453e64f0beeae374a795688977a8599526870cd67f9 44157
 rpm baseos Packages/p11-kit-0.26.4-1.el9_8.x86_64.rpm cfe434c3548de6d93181399d2bf24e4af6ad92c4948ba0d178262b026e4e84d0 605253
 rpm baseos Packages/p11-kit-trust-0.26.4-1.el9_8.x86_64.rpm 7d5b5a1df2c5bf68eae627e3407ad6158129f8f3971e3abd7da8803511b1f21e 159096
@@ -354,4 +354,4 @@ rpm baseos Packages/xz-libs-5.2.5-8.el9_9.1.x86_64.rpm ae121db95242bdb889ea6a6d1
 rpm baseos Packages/yum-4.14.0-37.el9.alma.1.noarch.rpm 98d6a8ca3bbf163d88137ca26ec53334eeba17cb3d819a47b6c649636f64279e 91031
 rpm baseos Packages/zlib-1.2.11-40.el9.x86_64.rpm 90d7d5d145c6d397645ffefdff40e3d2783e3bf3bfa7b6c1f089c2cad81a3191 92314
 rpm baseos Packages/zstd-1.5.5-1.el9_9.1.x86_64.rpm ab2f2298b5847e1faaab7b263f64d9dfa81df3a386dc7dd3163dd5b68b8df6ca 472589
-# Seal: 3450f0bf77367c57d666e47cbbf3c8541b4542b426e702ea15967201ae75d632
+# Seal: 4a98edd1e5d284b22866b8c7cb2d9a11bdf49f9511b8bb7828a398edf5b93b6a
