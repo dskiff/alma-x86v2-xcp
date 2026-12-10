@@ -9,8 +9,9 @@ reference; this file is the short version for working in the repo.
 - `./build.sh [<image>]` (`alma9`, `alma10`) runs Packer with QEMU (`alma*.pkr.hcl`,
   `common.pkr.hcl`, kickstarts in `http/`). Set `PKR_VAR_accelerator=kvm` on
   an x86 Linux host. Output goes to `output/alma_<major>_<commit>_<time>/`.
-- Run it inside `devbox shell` (or direnv): Packer, QEMU, xfsprogs and LVM are
-  pinned in `devbox.json`/`devbox.lock`, and CI uses those exact Nix store
+- Run it inside `devbox shell` (or direnv): Packer, QEMU, xfsprogs, LVM,
+  Python (and with it SQLite, which writes the image's RPM database) and GNU
+  tar are pinned in `devbox.json`/`devbox.lock`, and CI uses those exact Nix store
   paths (`.github/actions/setup-build`). Don't add tools from the runner's apt.
 - Packages come only from `rpms/<image>.lock` (path + SHA-256 per RPM, from
   the repos in `rpms/<image>.repos`), served to the installer on loopback.

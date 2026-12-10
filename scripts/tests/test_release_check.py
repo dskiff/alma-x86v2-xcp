@@ -98,13 +98,15 @@ def entry(sha: str, vhd: str, content: str = B, at: str = "2026-12-03T10:00:00Z"
 
 
 def nix(qemu: str = "11.0", **extra: str) -> dict:
-    """Runner details with QEMU, xfsprogs and LVM from devbox.lock."""
+    """Runner details with QEMU, xfsprogs, LVM, Python and tar from devbox.lock."""
     return {
         "qemu": f"QEMU emulator version {qemu}",
         "qemu_path": f"/nix/store/{qemu}-qemu/bin/qemu-system-x86_64",
         "qemu_img_path": f"/nix/store/{qemu}-qemu/bin/qemu-img",
         "mkfs_xfs_path": "/nix/store/x-xfsprogs/bin/mkfs.xfs",
         "lvm_path": "/nix/store/l-lvm2/bin/lvm",
+        "python3_path": "/nix/store/p-python3/bin/python3",
+        "tar_path": "/nix/store/t-gnutar/bin/tar",
         **extra,
     }
 
@@ -477,6 +479,24 @@ class HelpersTest(unittest.TestCase):
         b = dict(b, mkfs_xfs_path="/usr/sbin/mkfs.xfs", mkfs_xfs="6.19")
         moved = [k for k, _, _ in rc.disk_tools_moved(a, b)]
         self.assertEqual(sorted(moved), ["image_version", "mkfs_xfs", "mkfs_xfs_path"])
+
+    def test_python_sqlite_and_tar(self):
+        # Pinned: a new pin's versions are a commit's change, not the runner's.
+        a = dict(RUNNER, **nix(), python3="Python 3.14.10", sqlite="3.54.0", tar="tar (GNU tar) 1.35")
+        b = dict(a, python3="Python 3.14.11", sqlite="3.54.1", python3_path="/nix/store/q-python3/bin/python3")
+        self.assertEqual(rc.disk_tools_moved(a, b), [])
+        # The runner's Python on one side (a tree from before the pin): its
+        # SQLite and the runner image count.
+        b = dict(a, sqlite="3.53.1", python3_path="/usr/bin/python3", image_version="x")
+        moved = [k for k, _, _ in rc.disk_tools_moved(a, b)]
+        self.assertEqual(sorted(moved), ["image_version", "python3_path", "sqlite"])
+        # Likewise tar.
+        b = dict(a, tar="tar (GNU tar) 1.34", tar_path="/usr/bin/tar")
+        self.assertEqual(sorted(k for k, _, _ in rc.disk_tools_moved(a, b)), ["tar", "tar_path"])
+        # A build from before runner-info.sh recorded them.
+        old = {k: v for k, v in a.items() if not k.startswith(("python3", "sqlite", "tar"))}
+        moved = {k for k, _, _ in rc.disk_tools_moved(old, a)}
+        self.assertEqual(moved, {"python3", "python3_path", "sqlite", "tar", "tar_path"})
 
     def test_read_release_rebuild(self):
         with tempfile.TemporaryDirectory() as tmp:

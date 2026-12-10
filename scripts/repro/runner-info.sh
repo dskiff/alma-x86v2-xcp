@@ -1,7 +1,10 @@
 #!/bin/bash
 # Record the build host's details that can change an image's bytes without a
 # change to the repository: the runner image, kernel, CPU, and the versions of
-# the host tools that write the disk (QEMU, xfsprogs, LVM) and of Packer.
+# the host tools that write the disk (QEMU, xfsprogs, LVM, Python with its
+# SQLite, which vacuums the image's RPM database and writes its own version
+# into it, and GNU tar, which repack-xfs.sh copies each filesystem through)
+# and of Packer.
 # Usage: runner-info.sh <out file>
 #
 # Writes one "key: value" line per detail, in a fixed order, so two hosts'
@@ -12,9 +15,10 @@
 # with each build, so a report of drift can say which of these moved.
 #
 # The *_path lines say where each tool came from: a /nix/store path names the
-# exact build devbox.lock pins (CI takes QEMU, xfsprogs and LVM from there),
-# /usr/bin or /usr/sbin the host's package, whose version is in the deb_*
-# lines.
+# exact build devbox.lock pins (CI takes QEMU, xfsprogs, LVM, Python and tar
+# from there), /usr/bin or /usr/sbin the host's package. The deb_* lines give
+# the Ubuntu package versions of xfsprogs and LVM, which stay installed for
+# their udev rules.
 #
 # ImageOS and ImageVersion are set by GitHub's hosted runners, such as
 # ubuntu26 and 20261130.1; elsewhere they are "unknown".
@@ -75,12 +79,15 @@ cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -
   echo "mkfs_xfs: $(first_line mkfs.xfs -V)"
   echo "lvm: $(lvm_version)"
   echo "packer: $(first_line packer version)"
+  echo "python3: $(first_line python3 --version)"
+  echo "sqlite: $(first_line python3 -c 'import sqlite3; print(sqlite3.sqlite_version)')"
+  echo "tar: $(first_line tar --version)"
   echo "qemu_path: $(tool_path qemu-system-x86_64)"
   echo "qemu_img_path: $(tool_path qemu-img)"
   echo "mkfs_xfs_path: $(tool_path mkfs.xfs)"
   echo "lvm_path: $(tool_path lvm)"
-  echo "deb_qemu_system_x86: $(deb_version qemu-system-x86)"
-  echo "deb_qemu_utils: $(deb_version qemu-utils)"
+  echo "python3_path: $(tool_path python3)"
+  echo "tar_path: $(tool_path tar)"
   echo "deb_xfsprogs: $(deb_version xfsprogs)"
   echo "deb_lvm2: $(deb_version lvm2)"
 } >"${out}"

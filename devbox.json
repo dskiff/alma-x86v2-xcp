@@ -10,6 +10,11 @@
     "lvm2": {
       "version": "2.03.31",
       "platforms": ["x86_64-linux", "aarch64-linux"]
+    },
+    "python3": "3.14.10",
+    "gnutar": {
+      "version": "1.35",
+      "platforms": ["x86_64-linux", "aarch64-linux"]
     }
   },
   "shell": {
