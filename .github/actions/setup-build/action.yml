@@ -195,10 +195,11 @@ runs:
         path: ${{ steps.rpm-key.outputs.path }}
         key: ${{ steps.rpm-key.outputs.key }}
 
-    # The image's boot ISO, in Packer's download cache, so Packer doesn't
-    # fetch it from repo.almalinux.org on every build (one to five minutes).
-    # Keyed by its SHA-256, which Packer checks the cached file against. See
-    # iso-cache.sh. Entries saved on main serve every branch and PR.
+    # Packer's download cache, which holds the image's boot ISO, so a build
+    # doesn't fetch it from repo.almalinux.org again (one to five minutes).
+    # Keyed by the template's iso_checksum; Packer checks the cached ISO
+    # against it before using it, and downloads it itself on a miss. Saved
+    # when the job ends. Entries saved on main serve every branch and PR.
     - name: ISO cache key
       id: iso-key
       shell: bash
@@ -206,37 +207,14 @@ runs:
       env:
         IMAGE: ${{ inputs.image }}
       run: |
-        "${GITHUB_ACTION_PATH}/iso-cache.sh" key "${IMAGE}"
+        checksum=$(grep -oE 'iso_checksum *= *"sha256:[0-9a-f]{64}"' "${IMAGE}.pkr.hcl" | grep -oE '[0-9a-f]{64}')
+        echo "key=iso-v2-${checksum}" >>"${GITHUB_OUTPUT}"
 
     # A tag, as above.
-    - name: Restore the ISO cache
-      id: iso-restore
-      if: steps.iso-key.outputs.skip != 'true'
-      uses: actions/cache/restore@v6.1.0 # zizmor: ignore[unpinned-uses]
+    - name: ISO cache
+      uses: actions/cache@v6.1.0 # zizmor: ignore[unpinned-uses]
       with:
-        path: ${{ steps.iso-key.outputs.path }}
-        key: ${{ steps.iso-key.outputs.key }}
-
-    - name: Fetch the ISO
-      id: iso-fill
-      if: steps.iso-key.outputs.skip != 'true'
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      env:
-        IMAGE: ${{ inputs.image }}
-      run: |
-        "${GITHUB_ACTION_PATH}/iso-cache.sh" fill "${IMAGE}"
-
-    # A tag, as above. Only a checked ISO, and only when the key wasn't
-    # there already (entries can't be overwritten).
-    - name: Save the ISO cache
-      if: >-
-        steps.iso-key.outputs.skip != 'true'
-        && steps.iso-restore.outputs.cache-hit != 'true'
-        && steps.iso-fill.outputs.complete == 'true'
-      uses: actions/cache/save@v6.1.0 # zizmor: ignore[unpinned-uses]
-      with:
-        path: ${{ steps.iso-key.outputs.path }}
+        path: ~/.cache/packer
         key: ${{ steps.iso-key.outputs.key }}
 
     # The runners support KVM, but /dev/kvm is root-only by default.
