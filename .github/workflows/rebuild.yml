@@ -157,7 +157,8 @@ jobs:
 
       # The Packer version and plugins come from the release's own
       # devbox.json and templates, and so do QEMU, xfsprogs and LVM
-      # (devbox.lock).
+      # (devbox.lock), and Python and tar where the release pins them (from
+      # the runner for a release from before they were pinned).
       - name: Set up the build
         uses: $/.github/actions/setup-build
         with:

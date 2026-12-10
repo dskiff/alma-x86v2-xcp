@@ -1,7 +1,8 @@
 name: Set up an image build
 description: >-
-  Packer (the version devbox.json pins), QEMU, xfsprogs and LVM (the builds
-  devbox.lock pins, through Nix), the other image tools from Ubuntu, KVM for
+  Packer (the version devbox.json pins), QEMU, xfsprogs, LVM, Python and GNU
+  tar (the builds devbox.lock pins, through Nix), the other image tools from
+  Ubuntu, KVM for
   the runner user, Packer's plugins, and the locked RPMs, from the Actions
   cache where it has them. What every workflow that builds an image needs
   before it runs build.sh.
@@ -31,6 +32,19 @@ runs:
       run: |
         packer=$("${GITHUB_ACTION_PATH}/devbox-tools.sh" version devbox.json packer)
         echo "packer=${packer}" >> "$GITHUB_OUTPUT"
+        # The tools taken from devbox.lock. Python (whose SQLite writes the
+        # image's RPM database) and GNU tar (repack-xfs.sh) were pinned
+        # later, so a tree from before then, such as an older release tag
+        # that Rebuild builds with this action, uses the runner's.
+        nix="qemu xfsprogs lvm2"
+        for pkg in python3 gnutar; do
+          if "${GITHUB_ACTION_PATH}/devbox-tools.sh" version devbox.json "${pkg}" >/dev/null; then
+            nix="${nix} ${pkg}"
+          else
+            echo "::notice::devbox.json doesn't pin ${pkg}: using the runner's"
+          fi
+        done
+        echo "nix=${nix}" >> "$GITHUB_OUTPUT"
 
     # A tag, as in the workflows: .github/workflows/actions.lock pins it, for
     # every workflow that uses this action, and the runner checks that pin.
@@ -54,8 +68,10 @@ runs:
       env:
         NIX_VERSION: "2.36.0"
         NIX_SHA256: c4d1aed088f62aa729823cffa3269e880de6ce6102fecb8909f2821eedb2f2eb
+        NIX_PACKAGES: ${{ steps.version.outputs.nix }}
       run: |
-        paths=$("${GITHUB_ACTION_PATH}/devbox-tools.sh" paths . qemu xfsprogs lvm2)
+        read -ra pkgs <<<"${NIX_PACKAGES}"
+        paths=$("${GITHUB_ACTION_PATH}/devbox-tools.sh" paths . "${pkgs[@]}")
         key="nix-v1-$(printf '%s\n' "${NIX_SHA256}" "${paths}" | sha256sum | cut -c1-64)"
         {
           echo "key=${key}"
@@ -96,17 +112,21 @@ runs:
         "${RUNNER_TEMP}/${dist}/install" --no-daemon --no-channel-add --no-modify-profile
         rm -rf "${RUNNER_TEMP:?}/${dist}"
 
-    # Ahead of Ubuntu's on PATH, so Packer, finalize.sh and the boot test run
-    # these. finalize.sh passes PATH through sudo, so the disk is repacked
-    # with them too (Ubuntu's xfsprogs and LVM stay installed, for their
-    # udev rules, which make /dev/vg0/<lv>).
-    - name: QEMU, xfsprogs and LVM from devbox.lock
+    # Ahead of Ubuntu's on PATH, so Packer, build.sh, finalize.sh and the
+    # boot test run these, and so does every later step of the job.
+    # finalize.sh passes PATH through sudo, so the disk is normalized
+    # (rpmdb-times.py's VACUUM) and repacked (tar, mkfs.xfs) with them too
+    # (Ubuntu's xfsprogs and LVM stay installed, for their udev rules, which
+    # make /dev/vg0/<lv>).
+    - name: QEMU, xfsprogs, LVM, Python and tar from devbox.lock
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         NIX_CACHE: ${{ steps.nix.outputs.path }}
+        NIX_PACKAGES: ${{ steps.version.outputs.nix }}
       run: |
-        "${GITHUB_ACTION_PATH}/devbox-tools.sh" install . "${NIX_CACHE}" qemu xfsprogs lvm2
+        read -ra pkgs <<<"${NIX_PACKAGES}"
+        "${GITHUB_ACTION_PATH}/devbox-tools.sh" install . "${NIX_CACHE}" "${pkgs[@]}"
 
     # Only when the key wasn't there already (entries can't be overwritten),
     # rewritten to hold just this key's paths, so an older entry restored by
@@ -117,8 +137,10 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         NIX_CACHE: ${{ steps.nix.outputs.path }}
+        NIX_PACKAGES: ${{ steps.version.outputs.nix }}
       run: |
-        "${GITHUB_ACTION_PATH}/devbox-tools.sh" save . "${NIX_CACHE}" qemu xfsprogs lvm2
+        read -ra pkgs <<<"${NIX_PACKAGES}"
+        "${GITHUB_ACTION_PATH}/devbox-tools.sh" save . "${NIX_CACHE}" "${pkgs[@]}"
 
     # A tag, as above.
     - name: Save the Nix cache

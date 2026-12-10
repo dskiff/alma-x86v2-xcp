@@ -124,22 +124,29 @@ FINGERPRINT = re.compile(r"<!-- release-check:fingerprint=([0-9a-z]+) -->")
 # *_path ones, whose /nix/store paths name the builds devbox.lock pins), and
 # the runner image that ships them. The rest (cpu, cpus, kvm, kernel) vary
 # from host to host within one runner image, even within one run, so they're
-# context.
-TOOL_KEYS = re.compile(r"^(image_os|image_version|qemu.*|mkfs_xfs.*|lvm.*|packer|deb_.*)$")
+# context. A build from before runner-info.sh recorded Python, SQLite and tar
+# has none of their keys, so the first build with them shows them as changed.
+TOOL_KEYS = re.compile(r"^(image_os|image_version|qemu.*|mkfs_xfs.*|lvm.*|packer|python3.*|sqlite|tar.*|deb_.*)$")
 # The tools devbox.lock pins (setup-build installs them from /nix/store): the
 # runner-info.sh keys of each, the *_path keys that say where it came from,
-# and Ubuntu's packages of it.
+# and Ubuntu's packages of it. SQLite is Python's (its sqlite3 module's).
 PINNED_PATHS = {
     "qemu": ("qemu_path", "qemu_img_path"),
     "xfsprogs": ("mkfs_xfs_path",),
     "lvm2": ("lvm_path",),
+    "python3": ("python3_path",),
+    "gnutar": ("tar_path",),
 }
 PINNED_TOOLS = {
     **{k: "qemu" for k in ("qemu", "qemu_img", "qemu_path", "qemu_img_path")},
     **{k: "xfsprogs" for k in ("mkfs_xfs", "mkfs_xfs_path")},
     **{k: "lvm2" for k in ("lvm", "lvm_path")},
+    **{k: "python3" for k in ("python3", "python3_path", "sqlite")},
+    **{k: "gnutar" for k in ("tar", "tar_path")},
 }
 PINNED_DEBS = {
+    # runner-info.sh no longer records these (Ubuntu's QEMU isn't installed),
+    # but older ledger entries and releases have them.
     "qemu": ("deb_qemu_system_x86", "deb_qemu_utils"),
     "xfsprogs": ("deb_xfsprogs",),
     "lvm2": ("deb_lvm2",),

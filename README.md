@@ -380,8 +380,8 @@ manifests say which paths differ (`scripts/repro/compare.py` diffs two).
 Each release also has a `release.json` asset (`scripts/release/metadata.py`): the
 commit and base release, the commits since the base, and for each image its
 digests, whether it changed since the base, and `runner`, the build runner's
-image version, kernel, CPU and QEMU, xfsprogs, LVM and Packer versions
-(`scripts/repro/runner-info.sh`, also `runner.txt` in the evidence tarball).
+image version, kernel, CPU and QEMU, xfsprogs, LVM, Python, SQLite, tar and
+Packer versions (`scripts/repro/runner-info.sh`, also `runner.txt` in the evidence tarball).
 When a rebuild differs, its runner is diffed against the release's. Every full
 release's digests, and every Release check build of main, are appended to
 `ledger.jsonl` on the `image-digests` branch, by commit
@@ -454,7 +454,9 @@ Limits:
 - The bytes depend on the build host's `mkfs.xfs` (xfsprogs 6.18 or later is
   required), which lays out the filesystems: a new xfsprogs can change the
   `.vhd`'s bytes but not the content digest. To match a release, build in
-  `devbox shell` at its tag, which has the xfsprogs and LVM its build used.
+  `devbox shell` at its tag, which has the xfsprogs, LVM, Python (SQLite)
+  and tar its build used. SQLite writes its own version into the RPM
+  database it vacuums, so the Python a build runs with matters too.
   `REPACK_XFS=0` skips the repack,
   for hosts without it; the content digest is still reproducible.
 - Normalizing needs Linux and root (`sudo`). Elsewhere, such as on macOS, the
