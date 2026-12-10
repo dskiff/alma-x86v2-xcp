@@ -241,16 +241,53 @@ jobs:
       # See rpm-lock-run.sh push: it plans again before each try, and checks
       # that each blob GitHub made is the checked one.
       - name: Commit and push
+        id: push
         if: steps.plan.outputs.action == 'push'
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
         run: |
           read -ra pairs <<<"${LOCKS_FOUND}"
-          scripts/release/rpm-lock-run.sh push "${BRANCH}" "${START_SHA}" "${LOCK_RUN_ID}" "${LOCK_RUN_URL}" \
-            "${RUNNER_TEMP}/locks" "${pairs[@]}"
+          out="$(scripts/release/rpm-lock-run.sh push "${BRANCH}" "${START_SHA}" "${LOCK_RUN_ID}" "${LOCK_RUN_URL}" \
+            "${RUNNER_TEMP}/locks" "${pairs[@]}")"
+          echo "${out}"
+          if [[ "${out}" =~ ^Pushed\ ([0-9a-f]{40})\  ]]; then
+            echo "pushed=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Revoke the App's token
         if: always() && steps.token.outputs.token != ''
         env:
           TOKEN: ${{ steps.token.outputs.token }}
+        run: scripts/release/app-token.sh revoke
+
+      # Renovate's RPM PR merges itself with GitHub's auto-merge, which
+      # Renovate turns on when it opens the PR or pushes to it, but not when
+      # it reopens one it had autoclosed: that PR would go green and sit
+      # (#93). So once the lock commit is on Renovate's RPM branch, turn it
+      # back on if it's off, for that commit only (rpm-lock-run.sh
+      # automerge). A token of its own, minted after the push's is revoked,
+      # so the push never holds pull request rights. The App merges what it
+      # turned auto-merge on for, so main's push workflows still run, as
+      # they wouldn't for a merge by GITHUB_TOKEN; main's required checks,
+      # Automerge scope among them, still decide whether it merges.
+      - name: Get the App's token for auto-merge
+        id: merge_token
+        if: steps.push.outputs.pushed != '' && env.BRANCH == 'renovate/rpm-repositories'
+        env:
+          APP_CLIENT_ID: ${{ vars.RPM_LOCK_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.RPM_LOCK_APP_PRIVATE_KEY }}
+          APP_PERMISSIONS: '{"contents":"write","pull_requests":"write"}'
+        run: scripts/release/app-token.sh
+
+      - name: Keep auto-merge on
+        if: steps.merge_token.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.merge_token.outputs.token }}
+          PUSHED: ${{ steps.push.outputs.pushed }}
+        run: scripts/release/rpm-lock-run.sh automerge "${BRANCH}" "${PUSHED}"
+
+      - name: Revoke the auto-merge token
+        if: always() && steps.merge_token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.merge_token.outputs.token }}
         run: scripts/release/app-token.sh revoke
