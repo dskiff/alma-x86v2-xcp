@@ -1,8 +1,8 @@
 # AGENTS.md
 
 AlmaLinux 9 and 10 cloud-init images for XCP-ng (x86_64_v2), built so that the
-same commit always gives the same `.vhd`, byte for byte. README.md is the full
-reference; this file is the short version for working in the repo.
+same commit always gives the same `.vhd`, byte for byte. README.md is for users of
+the images and docs/maintaining.md covers repo setup; this file is for working in the repo.
 
 ## Build
 
@@ -35,7 +35,7 @@ reference; this file is the short version for working in the repo.
 - `release/inputs.toml`'s `images` is the one list of images; the workflows
   read it (`scripts/release/inputs.py images`; RPM lock push takes the
   images the lock run uploaded a lockfile for). Adding an image is one PR:
-  README.md, "adding an image" (the image's files and the list; RPM lock
+  docs/maintaining.md, "adding an image" (the image's files and the list; RPM lock
   writes its first lockfile).
 - RPM lock push (`rpm-lock-push.yml`) holds the RPM lock App's key and runs
   `scripts/release/rpm-lock-run.sh` and `scripts/release/app-token.sh` from

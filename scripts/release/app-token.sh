@@ -21,7 +21,7 @@
 #
 # Used for two Apps, each key a secret of an environment that only main may
 # use:
-# - the release App (see "reproducible builds" in README.md), whose token
+# - the release App (see "one-time setup" in docs/maintaining.md), whose token
 #   may write tags and the image-digests branch, which rulesets protect from
 #   everyone else;
 # - the RPM lock App (see "package sources"), whose token may update
