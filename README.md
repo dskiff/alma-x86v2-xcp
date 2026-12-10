@@ -451,14 +451,16 @@ What this doesn't protect:
 
 Limits:
 
-- The bytes depend on the build host's `mkfs.xfs` (xfsprogs 6.18 or later is
-  required), which lays out the filesystems: a new xfsprogs can change the
-  `.vhd`'s bytes but not the content digest. To match a release, build in
-  `devbox shell` at its tag, which has the xfsprogs, LVM, Python (SQLite)
-  and tar its build used. SQLite writes its own version into the RPM
-  database it vacuums, so the Python a build runs with matters too.
-  `REPACK_XFS=0` skips the repack,
-  for hosts without it; the content digest is still reproducible.
+- The bytes depend on the build host's tools. `mkfs.xfs` (xfsprogs 6.18 or
+  later is required) lays out the filesystems, so a new xfsprogs can change
+  the `.vhd`'s bytes but not the content digest. Python runs the scripts
+  that rewrite parts of the disk, and its SQLite stamps its own version into
+  the RPM database it vacuums, so a different Python or SQLite can change
+  the content digest too. To match a release, build in `devbox shell` at its
+  tag. Its devbox.lock pins the xfsprogs and LVM its build used, and from
+  the first release after #96 on also its Python and tar; earlier releases
+  used the runner's. `REPACK_XFS=0` skips the repack, for hosts without it;
+  the content digest is still reproducible.
 - Normalizing needs Linux and root (`sudo`). Elsewhere, such as on macOS, the
   build works but isn't reproducible.
 - A rebuild needs every locked package and the boot ISO still to be

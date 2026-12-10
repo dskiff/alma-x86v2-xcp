@@ -124,12 +124,12 @@ FINGERPRINT = re.compile(r"<!-- release-check:fingerprint=([0-9a-z]+) -->")
 # *_path ones, whose /nix/store paths name the builds devbox.lock pins), and
 # the runner image that ships them. The rest (cpu, cpus, kvm, kernel) vary
 # from host to host within one runner image, even within one run, so they're
-# context. A build from before runner-info.sh recorded Python, SQLite and tar
-# has none of their keys, so the first build with them shows them as changed.
-TOOL_KEYS = re.compile(r"^(image_os|image_version|qemu.*|mkfs_xfs.*|lvm.*|packer|python3.*|sqlite|tar.*|deb_.*)$")
+# context.
+TOOL_KEYS = re.compile(r"^(image_os|image_version|qemu.*|mkfs_xfs.*|lvm.*|packer|python3.*|tar.*|deb_.*)$")
 # The tools devbox.lock pins (setup-build installs them from /nix/store): the
 # runner-info.sh keys of each, the *_path keys that say where it came from,
-# and Ubuntu's packages of it. SQLite is Python's (its sqlite3 module's).
+# and Ubuntu's packages of it. Keep in step with setup-build's package list
+# and runner-info.sh's keys (test_release_check.PinnedToolsTest checks).
 PINNED_PATHS = {
     "qemu": ("qemu_path", "qemu_img_path"),
     "xfsprogs": ("mkfs_xfs_path",),
@@ -141,7 +141,7 @@ PINNED_TOOLS = {
     **{k: "qemu" for k in ("qemu", "qemu_img", "qemu_path", "qemu_img_path")},
     **{k: "xfsprogs" for k in ("mkfs_xfs", "mkfs_xfs_path")},
     **{k: "lvm2" for k in ("lvm", "lvm_path")},
-    **{k: "python3" for k in ("python3", "python3_path", "sqlite")},
+    **{k: "python3" for k in ("python3", "python3_path", "python3_sqlite")},
     **{k: "gnutar" for k in ("tar", "tar_path")},
 }
 PINNED_DEBS = {
@@ -320,19 +320,18 @@ def runner_diff(a: dict, b: dict) -> dict:
 
 
 def disk_tools_moved(a: dict, b: dict) -> list[tuple[str, str, str]]:
-    """The runner's own tools that write the disk and differ between two builds.
+    """The runner's own tools that write the disk and differ between build a and the later build b.
 
-    Packer comes from devbox.json, and a tool whose path is in /nix/store on
-    both sides from devbox.lock: when those differ, a commit changed the pin,
-    which is Build tooling, judged by its class. Ubuntu's package versions
-    and the runner image matter only for a tool that still comes from Ubuntu.
+    Packer comes from devbox.json, and a tool the later build took from
+    /nix/store came from devbox.lock: whatever the earlier build used, a
+    commit pinned it, which is Build tooling, judged by its class. Ubuntu's
+    package versions and the runner image matter only for a tool the later
+    build still took from Ubuntu (a pin removed, say). So the first build
+    to record a newly pinned tool isn't held for it, while the reverse
+    still is.
     """
     diff = runner_diff(a, b)
-    nix = {
-        tool
-        for tool, paths in PINNED_PATHS.items()
-        if all(r.get(p, "").startswith("/nix/store/") for r in (a, b) for p in paths)
-    }
+    nix = {tool for tool, paths in PINNED_PATHS.items() if all(b.get(p, "").startswith("/nix/store/") for p in paths)}
 
     def ignored(key: str) -> bool:
         if key == "packer":

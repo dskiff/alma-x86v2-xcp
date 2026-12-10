@@ -59,8 +59,8 @@ title = "Not an input"
 rule = "drift"
 description = "Documentation, other workflows, release scripts and checks: nothing that goes into an image."
 
-# Not a path: the runner image (kernel, KVM, apt's qemu, xfsprogs, lvm2),
-# the clock and upstream mirrors. Listed so every class has a name; no entry
+# Not a path: the runner image (kernel, KVM, coreutils, util-linux and the
+# other tools devbox.lock doesn't pin), the clock and upstream mirrors. Listed so every class has a name; no entry
 # below maps to it.
 [classes.ambient]
 title = "Ambient"

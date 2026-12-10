@@ -352,6 +352,18 @@ class JudgeTest(unittest.TestCase):
         r = judge(build=build(C, D, image_version="20261201.1"), commits=[commit(HEAD, PACKAGES)])
         self.assertVerdict(r, "held", "release-held")
 
+    def test_first_build_with_python_and_tar_pinned_releases(self):
+        # The base's runner record predates the Python and tar keys; the
+        # labelled commit that pins them changed the image.
+        base_runner = {k: v for k, v in nix().items() if not k.startswith(("python3", "tar"))}
+        base = build(A, B, **base_runner, deb_qemu_system_x86="unknown", deb_qemu_utils="unknown")
+        head = build(C, D, **nix(), python3="Python 3.14.10", python3_sqlite="3.54.0", tar="tar (GNU tar) 1.35")
+        r = judge(base=base, build=head, commits=[commit(HEAD, TOOLING, labels=[rc.LABEL])])
+        self.assertVerdict(r, "release", None)
+        # Unpinned again on the later side: held.
+        r = judge(base=head, build=dict(base, vhd_sha256=E), commits=[commit(HEAD, TOOLING, labels=[rc.LABEL])])
+        self.assertVerdict(r, "held", "release-held")
+
     def test_host_alone_differing_still_releases(self):
         r = judge(build=build(C, D, cpu="Intel Xeon"), commits=[commit(HEAD, PACKAGES)])
         self.assertVerdict(r, "release", None)
@@ -482,21 +494,30 @@ class HelpersTest(unittest.TestCase):
 
     def test_python_sqlite_and_tar(self):
         # Pinned: a new pin's versions are a commit's change, not the runner's.
-        a = dict(RUNNER, **nix(), python3="Python 3.14.10", sqlite="3.54.0", tar="tar (GNU tar) 1.35")
-        b = dict(a, python3="Python 3.14.11", sqlite="3.54.1", python3_path="/nix/store/q-python3/bin/python3")
+        a = dict(RUNNER, **nix(), python3="Python 3.14.10", python3_sqlite="3.54.0", tar="tar (GNU tar) 1.35")
+        b = dict(a, python3="Python 3.14.11", python3_sqlite="3.54.1", python3_path="/nix/store/q-python3/bin/python3")
         self.assertEqual(rc.disk_tools_moved(a, b), [])
-        # The runner's Python on one side (a tree from before the pin): its
-        # SQLite and the runner image count.
-        b = dict(a, sqlite="3.53.1", python3_path="/usr/bin/python3", image_version="x")
+        # The later build took the runner's Python (only if a pin was
+        # removed, or the action's unpinned-tools fallback ran on main):
+        # its SQLite and the runner image count.
+        b = dict(a, python3_sqlite="3.53.1", python3_path="/usr/bin/python3", image_version="x")
         moved = [k for k, _, _ in rc.disk_tools_moved(a, b)]
-        self.assertEqual(sorted(moved), ["image_version", "python3_path", "sqlite"])
+        self.assertEqual(sorted(moved), ["image_version", "python3_path", "python3_sqlite"])
         # Likewise tar.
         b = dict(a, tar="tar (GNU tar) 1.34", tar_path="/usr/bin/tar")
         self.assertEqual(sorted(k for k, _, _ in rc.disk_tools_moved(a, b)), ["tar", "tar_path"])
-        # A build from before runner-info.sh recorded them.
-        old = {k: v for k, v in a.items() if not k.startswith(("python3", "sqlite", "tar"))}
-        moved = {k for k, _, _ in rc.disk_tools_moved(old, a)}
-        self.assertEqual(moved, {"python3", "python3_path", "sqlite", "tar", "tar_path"})
+        # The first build to record them, after one from before runner-info.sh
+        # did: the later build's are pinned, so a commit pinned them.
+        old = {k: v for k, v in a.items() if not k.startswith(("python3", "tar"))}
+        self.assertEqual(rc.disk_tools_moved(old, a), [])
+        # The reverse (back to a build that doesn't record them) still counts.
+        moved = {k for k, _, _ in rc.disk_tools_moved(a, old)}
+        self.assertEqual(moved, {"python3", "python3_path", "python3_sqlite", "tar", "tar_path"})
+
+    def test_old_deb_qemu_keys(self):
+        # Ledger entries from before runner-info.sh dropped them read "unknown".
+        old = dict(RUNNER, **nix(), deb_qemu_system_x86="unknown", deb_qemu_utils="unknown")
+        self.assertEqual(rc.disk_tools_moved(old, dict(RUNNER, **nix())), [])
 
     def test_read_release_rebuild(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -888,6 +909,27 @@ class CliTest(unittest.TestCase):
         e = entries[0]
         self.assertEqual((e["image"], e["vhd_sha256"], e["source"], e["almalinux"]), ("alma9", A, "check", "9.9"))
         self.assertEqual(e["runner"]["mkfs_xfs"], "6.18")
+
+
+class PinnedToolsTest(unittest.TestCase):
+    """check.py's pinned tools, setup-build's Nix package list and runner-info.sh's keys agree."""
+
+    def test_in_step(self):
+        action = (ROOT / ".github" / "actions" / "setup-build" / "action.yml").read_text()
+        m = re.search(r'^\s*nix="([^"]+)"$', action, re.M)
+        self.assertIsNotNone(m, 'setup-build has no nix="..." package list')
+        self.assertEqual(set(m.group(1).split()), set(rc.PINNED_PATHS))
+        info = (ROOT / "scripts" / "repro" / "runner-info.sh").read_text()
+        keys = set(re.findall(r'^\s*echo "([a-z0-9_]+): ', info, re.M))
+        self.assertTrue(set(rc.PINNED_TOOLS) <= keys, set(rc.PINNED_TOOLS) - keys)
+        paths = {k for k in keys if k.endswith("_path")}
+        self.assertEqual(paths, {p for ps in rc.PINNED_PATHS.values() for p in ps})
+        # Every tool key runner-info.sh writes, other than Packer, the runner
+        # image and Ubuntu's packages, belongs to a pinned tool.
+        tools = {k for k in keys if rc.TOOL_KEYS.match(k)} - {"packer", "image_os", "image_version"}
+        tools = {k for k in tools if not k.startswith("deb_")}
+        self.assertEqual(tools, set(rc.PINNED_TOOLS))
+        self.assertTrue(set(rc.PINNED_TOOLS.values()) <= set(rc.PINNED_PATHS))
 
 
 if __name__ == "__main__":

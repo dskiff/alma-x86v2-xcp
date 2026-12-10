@@ -26,9 +26,14 @@ name: Rebuild release
 # Only v0.20261206.0 and later are supported: it's the first release built
 # with sealed RPM lockfiles, /etc/shadow's pinned password-change days (#74)
 # and the scripts in their directories (#73), and the setup-build action
-# (from this workflow's commit) no longer handles older trees. Older releases
-# aren't expected to reproduce, so an older tag fails in the first job, before
-# any build.
+# (from this workflow's commit) handles older trees only through the shim
+# below. Older releases aren't expected to reproduce, so an older tag fails in
+# the first job, before any build.
+#
+# The one older-tree shim left: releases from before #96 don't pin Python
+# and GNU tar in devbox.json, so the build step sets setup-build's
+# unpinned-tools and those builds use the runner's. Remove the input (here
+# and in the action) once the floor passes the first release after #96.
 
 on:
   workflow_dispatch:
@@ -157,13 +162,14 @@ jobs:
 
       # The Packer version and plugins come from the release's own
       # devbox.json and templates, and so do QEMU, xfsprogs and LVM
-      # (devbox.lock), and Python and tar where the release pins them (from
-      # the runner for a release from before they were pinned).
+      # (devbox.lock), and Python and tar where the release pins them
+      # (unpinned-tools: the runner's for a release from before #96).
       - name: Set up the build
         uses: $/.github/actions/setup-build
         with:
           working-directory: src
           image: ${{ matrix.image }}
+          unpinned-tools: "true"
 
       # Before the build, so a release without them fails in seconds.
       - name: Download the release's assets

@@ -2,10 +2,9 @@ name: Set up an image build
 description: >-
   Packer (the version devbox.json pins), QEMU, xfsprogs, LVM, Python and GNU
   tar (the builds devbox.lock pins, through Nix), the other image tools from
-  Ubuntu, KVM for
-  the runner user, Packer's plugins, and the locked RPMs, from the Actions
-  cache where it has them. What every workflow that builds an image needs
-  before it runs build.sh.
+  Ubuntu, KVM for the runner user, Packer's plugins, and the locked RPMs,
+  from the Actions cache where it has them. What every workflow that builds
+  an image needs before it runs build.sh.
 
 inputs:
   working-directory:
@@ -17,6 +16,13 @@ inputs:
       locked RPMs are cached. An image with no lockfile yet (RPM lock's first
       run for a new one) skips the cache.
     required: true
+  unpinned-tools:
+    description: >-
+      "true" to build with the runner's Python and tar when devbox.json
+      doesn't pin them: only Rebuild sets it, for a release from before they
+      were pinned. Otherwise a missing pin fails the job. Goes once Rebuild's
+      floor passes the first release that pins them.
+    default: "false"
 
 runs:
   using: composite
@@ -25,25 +31,30 @@ runs:
     # what Renovate bumps), so CI uses the same Packer as `devbox shell`.
     # (HashiCorp's own build: Nix's isn't in its binary cache, Packer's
     # licence being unfree.)
-    - name: Read tool versions from devbox.json
+    - name: Packer's version and the Nix tools, from devbox.json
       id: version
       shell: bash
       working-directory: ${{ inputs.working-directory }}
+      env:
+        UNPINNED_TOOLS: ${{ inputs.unpinned-tools }}
       run: |
         packer=$("${GITHUB_ACTION_PATH}/devbox-tools.sh" version devbox.json packer)
         echo "packer=${packer}" >> "$GITHUB_OUTPUT"
-        # The tools taken from devbox.lock. Python (whose SQLite writes the
-        # image's RPM database) and GNU tar (repack-xfs.sh) were pinned
-        # later, so a tree from before then, such as an older release tag
-        # that Rebuild builds with this action, uses the runner's.
-        nix="qemu xfsprogs lvm2"
-        for pkg in python3 gnutar; do
-          if "${GITHUB_ACTION_PATH}/devbox-tools.sh" version devbox.json "${pkg}" >/dev/null; then
-            nix="${nix} ${pkg}"
-          else
-            echo "::notice::devbox.json doesn't pin ${pkg}: using the runner's"
-          fi
-        done
+        # The tools taken from devbox.lock (check.py's PINNED_PATHS lists
+        # the same ones). devbox-tools.sh fails on any that devbox.json
+        # doesn't pin, except that with unpinned-tools, Python and tar,
+        # pinned later than the rest, come from the runner when an older
+        # tree doesn't list them.
+        nix="qemu xfsprogs lvm2 python3 gnutar"
+        if [[ "${UNPINNED_TOOLS}" == true ]]; then
+          for pkg in python3 gnutar; do
+            listed=$(jq -r --arg pkg "${pkg}" '.packages | has($pkg)' devbox.json)
+            if [[ "${listed}" == false ]]; then
+              nix=${nix/ ${pkg}/}
+              echo "::notice::devbox.json doesn't pin ${pkg}: using the runner's"
+            fi
+          done
+        fi
         echo "nix=${nix}" >> "$GITHUB_OUTPUT"
 
     # A tag, as in the workflows: .github/workflows/actions.lock pins it, for
@@ -113,11 +124,18 @@ runs:
         rm -rf "${RUNNER_TEMP:?}/${dist}"
 
     # Ahead of Ubuntu's on PATH, so Packer, build.sh, finalize.sh and the
-    # boot test run these, and so does every later step of the job.
-    # finalize.sh passes PATH through sudo, so the disk is normalized
-    # (rpmdb-times.py's VACUUM) and repacked (tar, mkfs.xfs) with them too
-    # (Ubuntu's xfsprogs and LVM stay installed, for their udev rules, which
-    # make /dev/vg0/<lv>).
+    # boot test run these. finalize.sh passes PATH through sudo, so the disk
+    # is normalized (rpmdb-times.py's VACUUM) and repacked (tar, mkfs.xfs)
+    # with them too. Ubuntu's xfsprogs and LVM stay installed, for their
+    # udev rules, which make /dev/vg0/<lv>.
+    #
+    # Every later step of the job gets them too, not only the build:
+    # actions/cache packs and unpacks with Nix's tar (the Nix and RPM
+    # caches), and every later python3 is Nix's, such as rpm-lock.py fetch
+    # over HTTPS (nixpkgs' OpenSSL finds Ubuntu's CA bundle at
+    # /etc/ssl/certs/ca-certificates.crt), release_common.py and
+    # stale-fill.py. A CA-bundle or tar-flag failure in a later step may
+    # start here.
     - name: QEMU, xfsprogs, LVM, Python and tar from devbox.lock
       shell: bash
       working-directory: ${{ inputs.working-directory }}

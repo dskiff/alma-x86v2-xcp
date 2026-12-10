@@ -1,10 +1,11 @@
 #!/bin/bash
 # Record the build host's details that can change an image's bytes without a
 # change to the repository: the runner image, kernel, CPU, and the versions of
-# the host tools that write the disk (QEMU, xfsprogs, LVM, Python with its
-# SQLite, which vacuums the image's RPM database and writes its own version
-# into it, and GNU tar, which repack-xfs.sh copies each filesystem through)
-# and of Packer.
+# the host tools that write the disk (QEMU, xfsprogs, LVM; Python, which runs
+# the scripts that rewrite parts of it, and whose sqlite3 module's SQLite
+# rewrites the image's RPM database (rpmdb-times.py's VACUUM) and stamps its
+# own version into it; and GNU tar, which repack-xfs.sh copies each
+# filesystem through) and of Packer.
 # Usage: runner-info.sh <out file>
 #
 # Writes one "key: value" line per detail, in a fixed order, so two hosts'
@@ -80,7 +81,7 @@ cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -
   echo "lvm: $(lvm_version)"
   echo "packer: $(first_line packer version)"
   echo "python3: $(first_line python3 --version)"
-  echo "sqlite: $(first_line python3 -c 'import sqlite3; print(sqlite3.sqlite_version)')"
+  echo "python3_sqlite: $(first_line python3 -c 'import sqlite3; print(sqlite3.sqlite_version)')"
   echo "tar: $(first_line tar --version)"
   echo "qemu_path: $(tool_path qemu-system-x86_64)"
   echo "qemu_img_path: $(tool_path qemu-img)"
