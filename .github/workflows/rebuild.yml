@@ -13,7 +13,7 @@ name: Rebuild release
 # it. It reads each image's snapshots (rebuild-<image>/release/ and
 # rebuild/) and judges them itself, so it calls this with report-only: a
 # rebuild that differs is evidence there, not a failure. By hand, against
-# any release from v0.20261204.1 on, it fails when the rebuild differs.
+# any release from v0.20261206.0 on, it fails when the rebuild differs.
 # The release's own assets are the reference: its .SHA256SUMS (the .vhd's
 # digest) and .evidence.tar.gz (the content digest and its manifests), so
 # scripts/repro/compare.py can say which paths differ when the bytes do.
@@ -23,11 +23,12 @@ name: Rebuild release
 # assets: an image added since (in release/inputs.toml) isn't in it yet, and
 # one removed since still is.
 #
-# Only v0.20261204.1 and later are supported: it's the first release built
-# with sealed RPM lockfiles and today's build tooling, and the setup-build
-# action (from this workflow's commit) no longer handles older trees. Older
-# releases aren't expected to reproduce, so an older tag fails in the first
-# job, before any build.
+# Only v0.20261206.0 and later are supported: it's the first release built
+# with sealed RPM lockfiles, /etc/shadow's pinned password-change days (#74)
+# and the scripts in their directories (#73), and the setup-build action
+# (from this workflow's commit) no longer handles older trees. Older releases
+# aren't expected to reproduce, so an older tag fails in the first job, before
+# any build.
 
 on:
   workflow_dispatch:
@@ -102,9 +103,9 @@ jobs:
             exit 1
           fi
           # See the top of this file for why older releases can't be rebuilt.
-          read -r _ date n _ <<<"${parsed}"
-          if (( date < 20261204 || (date == 20261204 && n < 1) )); then
-            echo "::error::Rebuild supports v0.20261204.1 and later; ${TAG} is older (see the top of rebuild.yml)"
+          read -r _ date _ <<<"${parsed}"
+          if (( date < 20261206 )); then
+            echo "::error::Rebuild supports v0.20261206.0 and later; ${TAG} is older (see the top of rebuild.yml)"
             exit 1
           fi
           gh release view "${TAG}" --json isDraft --jq 'if .isDraft then error("draft") else empty end'
