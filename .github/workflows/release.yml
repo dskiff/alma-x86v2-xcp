@@ -1,13 +1,13 @@
 name: Release
 
-# Builds every image and publishes them as one release, versioned
+# Publishes every image as one release, versioned
 # v0.<UTC date>.<patch> (see scripts/release/version.sh). It runs when:
 #   - the Release check (release-check.yml) calls it: main's images differ
 #     from the latest release through explained changes, or a manual check
-#     approved them. Each image's build here has to give the .vhd the check
-#     built from the same commit (expect), or nothing is published.
-#   - someone runs it by hand. From a branch other than main, it makes a
-#     pre-release instead.
+#     approved them. It publishes the check's own build of each image, with
+#     the digests the check judged (expect), without building again.
+#   - someone runs it by hand: it builds each image. From a branch other
+#     than main, it makes a pre-release instead.
 # scripts/release/plan.sh decides; see it for the rules.
 
 on:
@@ -28,7 +28,7 @@ on:
         required: true
         type: string
       expect:
-        description: 'JSON: each image''s .vhd SHA-256, as the Release check built it'
+        description: 'JSON: each image''s .vhd SHA-256 and content digest, as the Release check built it ({image: {vhd_sha256, content_digest}})'
         required: true
         type: string
     # The release environment's secret. A called workflow's job sees an
@@ -124,9 +124,106 @@ jobs:
     # documented for ./ paths; the $/ form zizmor suggests is for actions.
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
 
+  # Each image, ready to publish, before anything is tagged. Called by the
+  # Release check, it takes that check's build of the commit, which the
+  # check's build job packed (scripts/release/package.sh pack), without
+  # building it again: the PR's two builds of the same tree checked that it
+  # reproduces before merge, and the next daily rebuild of the latest
+  # release checks it again after publishing. So on release day, what's
+  # published has been built once. Run by hand, it builds the commit here
+  # and packs it the same way. Either way the pack is verified (and against
+  # the digests the check judged, when it called) and its .vhd boot-tested,
+  # and only then can the draft jobs tag. No write access: the upload job
+  # publishes the packs.
+  images:
+    name: Image (${{ matrix.image }})
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    permissions:
+      contents: read # check out the repo
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.plan.outputs.images) }}
+    env:
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # The whole build by hand; called, only what the boot test needs.
+      - name: Set up the build
+        uses: $/.github/actions/setup-build
+        with:
+          image: ${{ matrix.image }}
+          build: ${{ !inputs.expect }}
+
+      # pack-<image>, from the Release check's build job in this same run.
+      - name: Download the Release check's pack
+        if: inputs.expect
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: pack-${{ matrix.image }}
+          path: ${{ runner.temp }}/pack
+
+      # scripts/repro/ci-build.sh: KVM, the VM's size, and the install
+      # watcher, as every CI build has them.
+      - name: Build
+        id: build
+        if: ${{ !inputs.expect }}
+        env:
+          # scripts/build/finalize.sh: fail rather than ship a VHD it couldn't normalize.
+          FINALIZE_REQUIRE_NORMALIZE: "1"
+        run: scripts/repro/ci-build.sh "${IMAGE}"
+
+      - name: Pack
+        if: ${{ !inputs.expect }}
+        env:
+          BUILD_DIR: ${{ steps.build.outputs.dir }}
+        run: scripts/release/package.sh pack "${BUILD_DIR}" "${IMAGE}" "${RUNNER_TEMP}/pack"
+
+      # For the upload job, as the check's build job uploads it.
+      - name: Upload the pack
+        if: ${{ !inputs.expect }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pack-${{ matrix.image }}
+          path: ${{ runner.temp }}/pack/
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
+
+      # Called by the check: the digests it judged (expect), which the pack
+      # has to have, and its .vhd.zst has to decompress to.
+      - name: Verify the pack
+        env:
+          EXPECT: ${{ inputs.expect }}
+        run: |
+          expected=()
+          if [[ -n "${EXPECT}" ]]; then
+            readarray -t expected < <(jq -r --arg image "${IMAGE}" \
+              '.[$image] // {} | .vhd_sha256 // "", .content_digest // ""' <<<"${EXPECT}")
+            if [[ ! "${expected[0]}" =~ ^[0-9a-f]{64}$ || ! "${expected[1]}" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::The Release check gave no digests for ${IMAGE}"
+              exit 1
+            fi
+          fi
+          scripts/release/package.sh verify "${RUNNER_TEMP}/pack" "${RUNNER_TEMP}/image.vhd" "${expected[@]}"
+          echo "${IMAGE}: .vhd $(<"${RUNNER_TEMP}/pack/vhd.sha256")" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Boot the VHD about to be published, as a clone would first boot.
+      - name: Boot test
+        run: scripts/repro/boot-test.sh "${RUNNER_TEMP}/image.vhd"
+
   # scripts/release/draft.sh tags the commit with the next version, which
   # reserves it (creating a tag that exists fails), and creates the draft the
   # images upload to; the publish job releases it once every image is attached.
+  # It runs only once CI passed and every image is verified and boots, so a
+  # version is used up only by a release that can be published.
   # A re-run of this run reuses its draft, and drafts that failed runs left
   # behind are deleted, so at most one unpublished draft is ever kept. A retry
   # whose plan predates the latest release fails instead of releasing.
@@ -140,7 +237,7 @@ jobs:
   # on main.
   draft:
     name: Draft release
-    needs: [plan, ci]
+    needs: [plan, ci, images]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -190,7 +287,7 @@ jobs:
 
   pre-draft:
     name: Draft pre-release
-    needs: [plan, ci]
+    needs: [plan, ci, images]
     if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -220,14 +317,15 @@ jobs:
   # The jobs below run after whichever draft job ran. A skipped job skips
   # the jobs that need it, however indirectly, unless their if: says
   # otherwise, so each states the jobs it needs to have succeeded.
-  images:
-    name: Image (${{ matrix.image }})
+  #
+  # Each image's pack, named for this release's version and uploaded to its
+  # draft. The pack is verified again after crossing the artifact boundary.
+  upload:
+    name: Upload (${{ matrix.image }})
     needs: [plan, draft, pre-draft]
     if: ${{ !cancelled() && (needs.draft.result == 'success' || needs.pre-draft.result == 'success') }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 40
-    # Write access is for the upload step. Passing the images to a separate
-    # job would mean storing GBs as workflow artifacts.
+    timeout-minutes: 15
     permissions:
       contents: write # upload the images to the release
     strategy:
@@ -244,114 +342,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up the build
-        uses: $/.github/actions/setup-build
+      - name: Download the pack
+        uses: actions/download-artifact@v8.0.2
         with:
-          image: ${{ matrix.image }}
+          name: pack-${{ matrix.image }}
+          path: ${{ runner.temp }}/pack
 
-      # scripts/repro/ci-build.sh: KVM, the VM's size, and the install
-      # watcher, as every CI build has them.
-      - name: Build
-        id: build
-        env:
-          PKR_VAR_release: ${{ env.VERSION }}
-          # scripts/build/finalize.sh: fail rather than ship a VHD it couldn't normalize.
-          FINALIZE_REQUIRE_NORMALIZE: "1"
-        run: scripts/repro/ci-build.sh "${IMAGE}"
-
-      # A release called by the Release check publishes what the check
-      # judged: the same commit, built again, has to give the same .vhd.
-      # When it doesn't, the build isn't reproducible today, and nothing is
-      # published (the draft is deleted by the next release run).
-      - name: Match the Release check's build
-        if: inputs.expect
+      - name: Name the assets
         env:
           EXPECT: ${{ inputs.expect }}
-          BUILD_DIR: ${{ steps.build.outputs.dir }}
         run: |
-          expected="$(jq -r --arg image "${IMAGE}" '.[$image] // empty' <<<"${EXPECT}")"
-          read -r built _ <"${BUILD_DIR}/SHA256SUMS"
-          if [[ ! "${expected}" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::The Release check gave no .vhd SHA-256 for ${IMAGE}"
-            exit 1
+          expected=()
+          if [[ -n "${EXPECT}" ]]; then
+            readarray -t expected < <(jq -r --arg image "${IMAGE}" \
+              '.[$image] // {} | .vhd_sha256 // "", .content_digest // ""' <<<"${EXPECT}")
           fi
-          if [[ "${built}" != "${expected}" ]]; then
-            echo "::error::${IMAGE}'s .vhd is ${built}, but the Release check built ${expected} from the same commit: the build isn't reproducible today, so nothing is published"
-            exit 1
-          fi
-          echo "${IMAGE}: .vhd ${built}, as the Release check built it" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      # Boot the VHD about to be published, as a clone would first boot.
-      - name: Boot test
-        env:
-          BUILD_DIR: ${{ steps.build.outputs.dir }}
-        run: |
-          vhds=("${BUILD_DIR}"/*.vhd)
-          scripts/repro/boot-test.sh "${vhds[0]}"
-
-      # Release assets must be under 2 GiB, which the raw VHD may not be, so it
-      # ships zstd-compressed. Each image also gets a checksum file (for the
-      # .vhd and the .vhd.zst), its content digest (.content-digest, from
-      # scripts/build/image-digest.sh), and a tarball of the rest of its build
-      # directory: the build evidence, the content digest's manifests, the
-      # serial log and runner.txt, the runner's tool versions
-      # (scripts/repro/runner-info.sh), which a later rebuild that differs is
-      # compared with. Two builds of the same commit have the same VHD bytes,
-      # and so the same content digest.
-      #
-      # Assets are named <image>-<AlmaLinux version>-<release>, such as
-      # alma9-9.9-v0.20261207.0.vhd.zst. The version is the one the image has
-      # installed, which comes from the floating repositories rather than the
-      # ISO: when the two differ, AlmaLinux has shipped a point release and the
-      # ISO needs bumping, so the build fails rather than ship an installer
-      # older than its packages.
-      - name: Package
-        id: package
-        env:
-          BUILD_DIR: ${{ steps.build.outputs.dir }}
-        run: |
-          build_dir="${BUILD_DIR}"
-          build_name="${build_dir##*/}"
-
-          installed="$(python3 scripts/release/release_common.py almalinux-version "${build_dir}/build-evidence/os-release")"
-          iso="$(sed -nE 's|^[[:space:]]*iso_url[[:space:]]*=.*/AlmaLinux-([0-9]+\.[0-9]+)-[^/"]*-boot\.iso".*$|\1|p' "${IMAGE}.pkr.hcl")"
-          if [[ ! "${installed}" =~ ^[0-9]+\.[0-9]+$ || "${installed}" != "${iso}" ]]; then
-            echo "::error::${IMAGE} installed AlmaLinux '${installed}' with the '${iso}' installer; bump the ISO in ${IMAGE}.pkr.hcl"
-            exit 1
-          fi
-
-          name="${IMAGE}-${installed}-${VERSION}"
-          dist="${RUNNER_TEMP}/dist"
-          mkdir -p "${dist}"
-
-          zstd -T0 -12 -q -o "${dist}/${name}.vhd.zst" "${build_dir}/${build_name}.vhd"
-          # The build's own digest of the .vhd, under the name it decompresses to.
-          read -r digest _ <"${build_dir}/SHA256SUMS"
-          if [[ ! "${digest}" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::${build_dir}/SHA256SUMS doesn't start with a SHA-256 digest"
-            exit 1
-          fi
-          printf '%s  %s\n' "${digest}" "${name}.vhd" >"${dist}/${name}.SHA256SUMS"
-          (cd "${dist}" && sha256sum "${name}.vhd.zst" >> "${name}.SHA256SUMS")
-          content_digest="$(<"${build_dir}/content-digest/DIGEST")"
-          if [[ ! "${content_digest}" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::${build_dir}/content-digest/DIGEST doesn't hold a SHA-256 digest"
-            exit 1
-          fi
-          printf '%s\n' "${content_digest}" >"${dist}/${name}.content-digest"
-          scripts/repro/runner-info.sh "${build_dir}/runner.txt"
-          cat "${build_dir}/runner.txt"
-          tar -C "${build_dir}" --exclude="${build_name}.vhd" --exclude="packer-${IMAGE}" \
-            -czf "${dist}/${name}.evidence.tar.gz" .
-
-          for f in "${dist}"/*; do
-            if (( $(stat -c %s "${f}") >= 2 * 1024 ** 3 )); then
-              echo "::error::${f##*/} exceeds GitHub's 2 GiB limit for release assets"
-              exit 1
-            fi
-          done
-          ls -l "${dist}"
-          echo "dist=${dist}" >> "$GITHUB_OUTPUT"
+          scripts/release/package.sh assets "${RUNNER_TEMP}/pack" "${IMAGE}" "${VERSION}" \
+            "${RUNNER_TEMP}/dist" "${expected[@]}"
 
       # A re-run uploads the same names again, unless the AlmaLinux version
       # changed in between, so this image's other assets are removed once the
@@ -359,7 +366,7 @@ jobs:
       - name: Upload to release
         env:
           GH_TOKEN: ${{ github.token }}
-          DIST: ${{ steps.package.outputs.dist }}
+          DIST: ${{ runner.temp }}/dist
         run: |
           prefix="${IMAGE}-"
           old="$(gh release view "${TAG}" --json assets \
@@ -373,8 +380,8 @@ jobs:
 
   publish:
     name: Publish release
-    needs: [plan, draft, pre-draft, images]
-    if: ${{ !cancelled() && needs.images.result == 'success' }}
+    needs: [plan, draft, pre-draft, upload]
+    if: ${{ !cancelled() && needs.upload.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:

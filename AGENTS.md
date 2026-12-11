@@ -81,10 +81,15 @@ the images and docs/maintaining.md covers repo setup; this file is for working i
   explain any change by its classes: packages, ISO and image definition
   release; build tooling holds unless its PR had `image-change-expected`;
   anything else is drift. If every change is explained, it calls
-  **Release** (`release.yml`) in the same run, which rebuilds and publishes
-  only if each image matches the check's bytes, only from main's head, and
-  only if the latest release is still the one compared against. Rules live
-  in `scripts/release/check.py`.
+  **Release** (`release.yml`) in the same run, which publishes the check's
+  own builds (packed by `scripts/release/package.sh`, verified against the
+  digests the check judged and boot-tested before anything is tagged)
+  without building again, only from main's head, and only if the latest
+  release is still the one compared against. So on release day a published
+  `.vhd` has been built once: the PR's two builds of the same tree checked
+  it reproduces before merge, and the next daily rebuild of the latest
+  release checks it again after publishing. Rules live in
+  `scripts/release/check.py`.
 - Holds, drift and broken builds don't release; each keeps one issue open
   (labels `release-held`, `drift`, `build-broken`), and an open drift issue
   holds explained changes too. To release past them, run Release check by
@@ -92,7 +97,7 @@ the images and docs/maintaining.md covers repo setup; this file is for working i
 - The daily run also rebuilds the latest full release from its tag
   (`rebuild.yml`, also runnable by hand); a mismatch with the published bytes
   is drift.
-- Running Release by hand releases main as it is; from any other branch it
+- Running Release by hand builds each image and releases main as it is; from any other branch it
   makes a pre-release, tagged `pre/v0.<date>.<patch>-pre.<n>`.
 
 ## Conventions
