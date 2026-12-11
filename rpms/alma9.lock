@@ -8,9 +8,9 @@
 #
 # The last line seals the rest: its SHA-256. A Renovate bump breaks the
 # seal, which marks the file stale until RPM lock rewrites it.
-repo baseos https://repo.almalinux.org/almalinux/9/BaseOS/x86_64/os/ 1796906366
-repo appstream https://repo.almalinux.org/almalinux/9/AppStream/x86_64/os/ 1796906355
-repo crb https://repo.almalinux.org/almalinux/9/CRB/x86_64/os/ 1796850170
+repo baseos https://repo.almalinux.org/almalinux/9/BaseOS/x86_64/os/ 1797000588
+repo appstream https://repo.almalinux.org/almalinux/9/AppStream/x86_64/os/ 1797000576
+repo crb https://repo.almalinux.org/almalinux/9/CRB/x86_64/os/ 1797000599
 repo epel https://dl.fedoraproject.org/pub/epel/9/Everything/x86_64/ 1796955061
 comps baseos repodata/f74e57c4e5ee833a2363573d34d74df811eef9470325f22db45fd4596baf22ec-comps.xml f74e57c4e5ee833a2363573d34d74df811eef9470325f22db45fd4596baf22ec
 comps appstream repodata/b750656791b1f3f9c857dafa47be1e28c5b0c0673255a0ffcfede303f4fed599-comps.xml b750656791b1f3f9c857dafa47be1e28c5b0c0673255a0ffcfede303f4fed599
