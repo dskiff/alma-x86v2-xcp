@@ -52,8 +52,8 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
-        NIX_VERSION: "2.36.0"
-        NIX_SHA256: c4d1aed088f62aa729823cffa3269e880de6ce6102fecb8909f2821eedb2f2eb
+        NIX_VERSION: "2.36.1"
+        NIX_SHA256: f2e2db957cdd61d1553e1080e984044413cf46c714ce06ba2e2cc9b84297e678
       run: |
         paths=$("${GITHUB_ACTION_PATH}/devbox-tools.sh" paths . qemu xfsprogs lvm2)
         key="nix-v1-$(printf '%s\n' "${NIX_SHA256}" "${paths}" | sha256sum | cut -c1-64)"
