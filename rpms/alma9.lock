@@ -8,10 +8,10 @@
 #
 # The last line seals the rest: its SHA-256. A Renovate bump breaks the
 # seal, which marks the file stale until RPM lock rewrites it.
-repo baseos https://repo.almalinux.org/almalinux/9/BaseOS/x86_64/os/ 1797250615
-repo appstream https://repo.almalinux.org/almalinux/9/AppStream/x86_64/os/ 1797250605
+repo baseos https://repo.almalinux.org/almalinux/9/BaseOS/x86_64/os/ 1797358722
+repo appstream https://repo.almalinux.org/almalinux/9/AppStream/x86_64/os/ 1797358711
 repo crb https://repo.almalinux.org/almalinux/9/CRB/x86_64/os/ 1797242343
-repo epel https://dl.fedoraproject.org/pub/epel/9/Everything/x86_64/ 1797295258
+repo epel https://dl.fedoraproject.org/pub/epel/9/Everything/x86_64/ 1797380737
 comps baseos repodata/f74e57c4e5ee833a2363573d34d74df811eef9470325f22db45fd4596baf22ec-comps.xml f74e57c4e5ee833a2363573d34d74df811eef9470325f22db45fd4596baf22ec
 comps appstream repodata/b750656791b1f3f9c857dafa47be1e28c5b0c0673255a0ffcfede303f4fed599-comps.xml b750656791b1f3f9c857dafa47be1e28c5b0c0673255a0ffcfede303f4fed599
 comps crb repodata/9727b62e8c6213634d0e831f524b41138f79bcf5c3223ed2a3694bcd328d471b-comps.xml 9727b62e8c6213634d0e831f524b41138f79bcf5c3223ed2a3694bcd328d471b
@@ -75,7 +75,7 @@ rpm baseos Packages/elfutils-default-yama-scope-0.195-1.el9.alma.1.noarch.rpm 9b
 rpm baseos Packages/elfutils-libelf-0.195-1.el9.alma.1.x86_64.rpm 8f56c2c48c436d89001f6adbcbd6fbf60d3415a600f3caf374cd581ea7ed5f2f 210034
 rpm baseos Packages/elfutils-libs-0.195-1.el9.alma.1.x86_64.rpm ffbf9ffed4efed740824e529bb87aacb1939d9eba2c46d83aad15b1043b88239 275783
 rpm epel Packages/e/epel-release-9-11.el9.noarch.rpm b434245bffd8b40ea486157e72363d08b36e38145c8f917c5c00adfca3f2101b 18960
-rpm baseos Packages/expat-2.5.0-9.el9_9.8.x86_64.rpm d86b7f8fe60e6446435ca7515d088e5f4c64170e8db9fc1b2529dac59e24a632 125750
+rpm baseos Packages/expat-2.5.0-9.el9_9.11.x86_64.rpm 1cb8a87b21f8ca09ee948ee55851226c39554adc67a6a9f261b53137b7cf8f4b 126354
 rpm baseos Packages/file-5.39-19.el9.x86_64.rpm 36d17913a7509e744c50c26bdd12ea61a7ca5180c1691077a4a50bc53ba25fc4 48851
 rpm baseos Packages/file-libs-5.39-19.el9.x86_64.rpm 24dd43052089034537dcdea5c162c7a91f5fe50056e4449e082f926649562229 601267
 rpm baseos Packages/filesystem-3.16-5.el9.x86_64.rpm 344ec08ec60a9644cd260ecdc66b292420f3e2732ecfae65d08d808e1df67206 1117357
@@ -354,4 +354,4 @@ rpm baseos Packages/xz-libs-5.2.5-8.el9_9.1.x86_64.rpm ae121db95242bdb889ea6a6d1
 rpm baseos Packages/yum-4.14.0-37.el9.alma.1.noarch.rpm 98d6a8ca3bbf163d88137ca26ec53334eeba17cb3d819a47b6c649636f64279e 91031
 rpm baseos Packages/zlib-1.2.11-40.el9.x86_64.rpm 90d7d5d145c6d397645ffefdff40e3d2783e3bf3bfa7b6c1f089c2cad81a3191 92314
 rpm baseos Packages/zstd-1.5.5-1.el9_9.1.x86_64.rpm ab2f2298b5847e1faaab7b263f64d9dfa81df3a386dc7dd3163dd5b68b8df6ca 472589
-# Seal: de9b67ede511c5b93ab57c516e5043f97efa7652b265f349b6382569b8db5714
+# Seal: b071c23fafb0fe72c93edf84f9a460e829561f006bc9f40290252480e5338579
