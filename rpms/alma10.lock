@@ -76,7 +76,7 @@ rpm baseos Packages/elfutils-default-yama-scope-0.195-1.el10.noarch.rpm 226f77f1
 rpm baseos Packages/elfutils-libelf-0.195-1.el10.x86_64_v2.rpm 2232e8e6c1a894c88fb3e834e72efcd87253d7b8334e6d2bd1e2046beac7c023 209775
 rpm baseos Packages/elfutils-libs-0.195-1.el10.x86_64_v2.rpm bc7832728323a9f40908c3208f54d1b2b237ec715a109b64477ddfe6670cfaf0 272523
 rpm extras Packages/epel-release-almalinux-altarch-10-9.el10.alma_altarch.noarch.rpm c9e68803176e66a552d857b3d950e381d2d36d2920a49d446b8a65ab269264cf 19672
-rpm baseos Packages/expat-2.7.3-2.el10_3.8.x86_64_v2.rpm 6551e5f23ccf9f9292cf9591fdde8bee422aa843e2f7fcf74b56d63ddd4eb076 127381
+rpm baseos Packages/expat-2.7.3-2.el10_3.11.x86_64_v2.rpm f03d21747db99291d54bfa53344cc8c402b2baf6d46ff57b84bd72b4ad2e5b90 127933
 rpm baseos Packages/file-5.45-12.el10.x86_64_v2.rpm 47164bc6bc555901792a0ad61afc1e693b1b998f00999da83b5ea462d68a11e6 49141
 rpm baseos Packages/file-libs-5.45-12.el10.x86_64_v2.rpm 61ce0e4adba2acbc5f6498c5e8a4043949b452b09977b7f69e5d2228dc5993ff 780209
 rpm baseos Packages/filesystem-3.18-17.el10.x86_64_v2.rpm 66e95a11d94cb3c6923ab4e8e14947af3fa81209b7072ec8546239c94fd78ac6 1120145
@@ -342,4 +342,4 @@ rpm baseos Packages/xz-libs-5.6.2-5.el10.x86_64_v2.rpm ee1212976b5fe79a82886d45a
 rpm baseos Packages/yum-4.20.0-28.el10.alma.1.noarch.rpm 564b74c1ffa400c0ef390947f0c77bd547196d30de3e33c9a44612eb00f866df 91350
 rpm baseos Packages/zlib-ng-compat-2.2.3-3.el10_1.x86_64_v2.rpm eefbe56b0c95282bdc455187f0bd955435766568029bebf3fa991bbccaf163f4 78547
 rpm baseos Packages/zstd-1.5.5-9.el10_3.1.x86_64_v2.rpm fa1d4eeb401aaadc2332a751fbb9909ca04e42c9797edd0719ae5373dd449486 497108
-# Seal: 8014926168ece4be603cd12df7072319acac55119bfdffe67d690282ea03a98d
+# Seal: 33293127bb575c084ab6073917fbc95481cebf84395c167ff8b1f3cd42f15cca
