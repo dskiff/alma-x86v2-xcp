@@ -201,7 +201,7 @@ rpm baseos Packages/libutempter-1.2.1-15.el10.x86_64_v2.rpm be7a1a3d55678b34e4bb
 rpm baseos Packages/libuuid-2.40.2-24.el10_3.24.x86_64_v2.rpm ca52c0184694787e0459e7215e0f24a8cf2d2be028d8e6c92e1603a93f2bae65 27981
 rpm baseos Packages/libverto-0.3.2-10.el10.x86_64_v2.rpm 071bcc66289f7b21e58511149dd6b6304185206416bf57ece0944a2232264db5 20951
 rpm baseos Packages/libxcrypt-4.4.36-10.el10.x86_64_v2.rpm c184529c73318313d486a814a98c7e909dbd03dcf08e536d90b57e25b4a18c2e 121353
-rpm baseos Packages/libxml2-2.12.5-15.el10_3.2.x86_64_v2.rpm b9f4b770bc3e19b703432b076c7e88f2f81f3bcb3b00e4aea690cbeb808cabfe 704362
+rpm baseos Packages/libxml2-2.12.5-15.el10_3.3.x86_64_v2.rpm dccc5d78aa1bb2aa66f548dda9bd30a7f5b5a69aefe17521f809df3e2478d1fc 704593
 rpm appstream Packages/libxslt-1.1.39-9.el10.x86_64_v2.rpm 1e7bda7311d63b3cc7d92afb4d0ce1c925f83f6b1d1f534eb0d2a6f55c2455a0 192448
 rpm baseos Packages/libyaml-0.2.5-16.el10.x86_64_v2.rpm f28dbfcf7c545d29e434f06c493fc01010787c8a506fef05c79bb93d855809f4 60939
 rpm baseos Packages/libzstd-1.5.5-9.el10_3.1.x86_64_v2.rpm fc6a1bc756870c73be697a499bba70d91383065105f1a58f7c9f36042a155cc1 315634
@@ -342,4 +342,4 @@ rpm baseos Packages/xz-libs-5.6.2-5.el10.x86_64_v2.rpm ee1212976b5fe79a82886d45a
 rpm baseos Packages/yum-4.20.0-28.el10.alma.1.noarch.rpm 564b74c1ffa400c0ef390947f0c77bd547196d30de3e33c9a44612eb00f866df 91350
 rpm baseos Packages/zlib-ng-compat-2.2.3-3.el10_1.x86_64_v2.rpm eefbe56b0c95282bdc455187f0bd955435766568029bebf3fa991bbccaf163f4 78547
 rpm baseos Packages/zstd-1.5.5-9.el10_3.1.x86_64_v2.rpm fa1d4eeb401aaadc2332a751fbb9909ca04e42c9797edd0719ae5373dd449486 497108
-# Seal: 7f2e8c4d7302014da8bf65e4344afb51e4766e15adcfa7483142f8a5c7e07aed
+# Seal: 1c194ea5972944a717e1183b4141c6b6efca7d6966832781515b70cc7a2fe669
