@@ -121,10 +121,10 @@ rpm baseos Packages/json-c-0.18-3.el10.x86_64_v2.rpm 5a4c0d366e18ff76af370aeb4f2
 rpm baseos Packages/kbd-2.6.4-8.el10_2.x86_64_v2.rpm 461bbc4c77f685550177b46b615f190c605d18f75d387f5f09ff316730f1e771 429127
 rpm baseos Packages/kbd-legacy-2.6.4-8.el10_2.noarch.rpm 5cee51a736ce671b613c202d20d8e0f6a95225637cbe4d50a835bcc5ad73f7d8 604319
 rpm baseos Packages/kbd-misc-2.6.4-8.el10_2.noarch.rpm dfda76f88d7916ddce2e03f78a2e971cb8b9657c8f23bc23a2a4003929e17ad0 1775326
-rpm baseos Packages/kernel-6.12.0-264.27.2.el10_3.x86_64_v2.rpm 22a39fa365c30c7d2accd018608fea72b330c4f9a5f33afc246ecaa45f314a71 1665313
-rpm baseos Packages/kernel-core-6.12.0-264.27.2.el10_3.x86_64_v2.rpm d72c2b97a94570c3858bd809dfc1bfd2518017e44a4528b6782931f6af5acd63 20235593
-rpm baseos Packages/kernel-modules-6.12.0-264.27.2.el10_3.x86_64_v2.rpm 2af4c5d4de8be3aac12c7d820ff36f555a393ad84674a8de3601b68e009601c8 45732893
-rpm baseos Packages/kernel-modules-core-6.12.0-264.27.2.el10_3.x86_64_v2.rpm 8fac23e69ce1627d157878127382660d73bada034e4346ef575f0528c6663502 32448177
+rpm baseos Packages/kernel-6.12.0-264.28.1.el10_3.x86_64_v2.rpm 284023700045d339b11ac3f454cce47db471448c6bdf4e1d44215750627aa83c 1675857
+rpm baseos Packages/kernel-core-6.12.0-264.28.1.el10_3.x86_64_v2.rpm 7929c574c7fd00f81ac6c244d7ff1f7de04a9513bdb467770c19d9d84731c8ae 20252605
+rpm baseos Packages/kernel-modules-6.12.0-264.28.1.el10_3.x86_64_v2.rpm 2dff00b0fc93abce84a56bc1117291dd0997fd44bc650d0317e5f9be9e7e02b9 45766297
+rpm baseos Packages/kernel-modules-core-6.12.0-264.28.1.el10_3.x86_64_v2.rpm fcf4ac4deb1615702e622824d8c816faac4a3f47b245879d3a374938b3fef07a 32452605
 rpm baseos Packages/keyutils-1.6.3-5.el10.x86_64_v2.rpm 438d1f71ea507db0319d2a22968cc0d243b29e9ec418d9b2452c0e352818fe1c 70179
 rpm baseos Packages/keyutils-libs-1.6.3-5.el10.x86_64_v2.rpm ee3a85de8a0736af01c12c07fbe1ee43648d179a1faac9675c2269485a468c6a 30627
 rpm baseos Packages/kmod-31-13.el10.x86_64_v2.rpm 0811588ae188f3e2e9fc4d5fb2c3bda23743d20946b11ef924abdc403ab0172b 134392
@@ -342,4 +342,4 @@ rpm baseos Packages/xz-libs-5.6.2-5.el10.x86_64_v2.rpm ee1212976b5fe79a82886d45a
 rpm baseos Packages/yum-4.20.0-28.el10.alma.1.noarch.rpm 564b74c1ffa400c0ef390947f0c77bd547196d30de3e33c9a44612eb00f866df 91350
 rpm baseos Packages/zlib-ng-compat-2.2.3-3.el10_1.x86_64_v2.rpm eefbe56b0c95282bdc455187f0bd955435766568029bebf3fa991bbccaf163f4 78547
 rpm baseos Packages/zstd-1.5.5-9.el10_3.1.x86_64_v2.rpm fa1d4eeb401aaadc2332a751fbb9909ca04e42c9797edd0719ae5373dd449486 497108
-# Seal: 23927702d7bd2d9e039becd37a8078f9a1ee3674cd5ba828fb5cdd97a2272b2e
+# Seal: bf413e77748bfc74c189fe68946f5e73db86bf5b663a5962f16475d74820c030
