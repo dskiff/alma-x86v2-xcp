@@ -8,9 +8,9 @@
 #
 # The last line seals the rest: its SHA-256. A Renovate bump breaks the
 # seal, which marks the file stale until RPM lock rewrites it.
-repo baseos https://repo.almalinux.org/almalinux/10/BaseOS/x86_64_v2/os/ 1797501700
-repo appstream https://repo.almalinux.org/almalinux/10/AppStream/x86_64_v2/os/ 1797501702
-repo crb https://repo.almalinux.org/almalinux/10/CRB/x86_64_v2/os/ 1797501696
+repo baseos https://repo.almalinux.org/almalinux/10/BaseOS/x86_64_v2/os/ 1797525327
+repo appstream https://repo.almalinux.org/almalinux/10/AppStream/x86_64_v2/os/ 1797525327
+repo crb https://repo.almalinux.org/almalinux/10/CRB/x86_64_v2/os/ 1797525323
 repo extras https://repo.almalinux.org/almalinux/10/extras/x86_64_v2/os/ 1797070701
 repo epel https://repo.almalinux.org/almalinux-epel/10z/x86_64_v2/ 1797262768
 comps baseos repodata/ca749bb0b66434360c4646c046cda42e544f73c9f8230cef2a3e134e40223ac6-comps.xml ca749bb0b66434360c4646c046cda42e544f73c9f8230cef2a3e134e40223ac6
@@ -121,10 +121,10 @@ rpm baseos Packages/json-c-0.18-3.el10.x86_64_v2.rpm 5a4c0d366e18ff76af370aeb4f2
 rpm baseos Packages/kbd-2.6.4-8.el10_2.x86_64_v2.rpm 461bbc4c77f685550177b46b615f190c605d18f75d387f5f09ff316730f1e771 429127
 rpm baseos Packages/kbd-legacy-2.6.4-8.el10_2.noarch.rpm 5cee51a736ce671b613c202d20d8e0f6a95225637cbe4d50a835bcc5ad73f7d8 604319
 rpm baseos Packages/kbd-misc-2.6.4-8.el10_2.noarch.rpm dfda76f88d7916ddce2e03f78a2e971cb8b9657c8f23bc23a2a4003929e17ad0 1775326
-rpm baseos Packages/kernel-6.12.0-264.27.1.el10_3.x86_64_v2.rpm 8397a7c5fe324ef9605a943a614500f089bede299ac8985be5909a05904f3995 1665125
-rpm baseos Packages/kernel-core-6.12.0-264.27.1.el10_3.x86_64_v2.rpm 3df3e6e8b3bd4d4209ff6f0b4d403d5368800c8d732ee38993a40db6c327f6aa 20235509
-rpm baseos Packages/kernel-modules-6.12.0-264.27.1.el10_3.x86_64_v2.rpm 011c3fc2649522cdf210e737f3e9b9117c0803d3be3584019312fa252abf6583 45728497
-rpm baseos Packages/kernel-modules-core-6.12.0-264.27.1.el10_3.x86_64_v2.rpm 2550c0dd27976f2f62c5c6f719cdc487e1df20a83441f4801056258abdd44700 32445701
+rpm baseos Packages/kernel-6.12.0-264.27.2.el10_3.x86_64_v2.rpm 22a39fa365c30c7d2accd018608fea72b330c4f9a5f33afc246ecaa45f314a71 1665313
+rpm baseos Packages/kernel-core-6.12.0-264.27.2.el10_3.x86_64_v2.rpm d72c2b97a94570c3858bd809dfc1bfd2518017e44a4528b6782931f6af5acd63 20235593
+rpm baseos Packages/kernel-modules-6.12.0-264.27.2.el10_3.x86_64_v2.rpm 2af4c5d4de8be3aac12c7d820ff36f555a393ad84674a8de3601b68e009601c8 45732893
+rpm baseos Packages/kernel-modules-core-6.12.0-264.27.2.el10_3.x86_64_v2.rpm 8fac23e69ce1627d157878127382660d73bada034e4346ef575f0528c6663502 32448177
 rpm baseos Packages/keyutils-1.6.3-5.el10.x86_64_v2.rpm 438d1f71ea507db0319d2a22968cc0d243b29e9ec418d9b2452c0e352818fe1c 70179
 rpm baseos Packages/keyutils-libs-1.6.3-5.el10.x86_64_v2.rpm ee3a85de8a0736af01c12c07fbe1ee43648d179a1faac9675c2269485a468c6a 30627
 rpm baseos Packages/kmod-31-13.el10.x86_64_v2.rpm 0811588ae188f3e2e9fc4d5fb2c3bda23743d20946b11ef924abdc403ab0172b 134392
@@ -308,7 +308,7 @@ rpm baseos Packages/selinux-policy-42.1.27-2.el10_3.2.noarch.rpm 29c2ebe2df9c6cd
 rpm baseos Packages/selinux-policy-targeted-42.1.27-2.el10_3.2.noarch.rpm 523a873163c09d5d381d6f31fa96bb351a305dff9061e582e8d2b78fc31afbcd 6477718
 rpm appstream Packages/sequoia-sq-1.4.0.2-3.el10_3.x86_64_v2.rpm 236fb1936c0b0f58bcf9be98069b99925c7000de2ce10baa2f4a7fe6f7fefb16 6316975
 rpm baseos Packages/setup-2.14.5-7.el10.noarch.rpm 4065c6f500ac20468530177b1a6012145c490c018a5d2812c951b0b7e919bc5b 150090
-rpm baseos Packages/shadow-utils-4.15.0-13.el10.x86_64_v2.rpm ccf2b22ab1df0c58742fd7dbb5ba86878fbbfbd68cb9e145d432abb45bd7709e 1311643
+rpm baseos Packages/shadow-utils-4.15.0-13.el10.alma.1.x86_64_v2.rpm 22af3470bdb210ffae334b6cdada810eabc23be9118accc82422ade90fc7d5d6 1399670
 rpm baseos Packages/slang-2.3.3-8.el10.x86_64_v2.rpm e8de2cd931ca3c41d2929ffcb095c78664d6a15efe455fd08653ea976707c023 428863
 rpm baseos Packages/sqlite-libs-3.46.1-7.el10_3.x86_64_v2.rpm b39f03dd1b4a8ec93f19b98562eea532ce455718f5a70b1573f325822ff964db 758473
 rpm baseos Packages/sssd-client-2.13.1-3.el10_3.x86_64_v2.rpm a29b4105e36abcc2054234dde7fbc3947f12ea0960b1387598124ade10c00c17 176750
@@ -342,4 +342,4 @@ rpm baseos Packages/xz-libs-5.6.2-5.el10.x86_64_v2.rpm ee1212976b5fe79a82886d45a
 rpm baseos Packages/yum-4.20.0-28.el10.alma.1.noarch.rpm 564b74c1ffa400c0ef390947f0c77bd547196d30de3e33c9a44612eb00f866df 91350
 rpm baseos Packages/zlib-ng-compat-2.2.3-3.el10_1.x86_64_v2.rpm eefbe56b0c95282bdc455187f0bd955435766568029bebf3fa991bbccaf163f4 78547
 rpm baseos Packages/zstd-1.5.5-9.el10_3.1.x86_64_v2.rpm fa1d4eeb401aaadc2332a751fbb9909ca04e42c9797edd0719ae5373dd449486 497108
-# Seal: 1c194ea5972944a717e1183b4141c6b6efca7d6966832781515b70cc7a2fe669
+# Seal: 23927702d7bd2d9e039becd37a8078f9a1ee3674cd5ba828fb5cdd97a2272b2e
