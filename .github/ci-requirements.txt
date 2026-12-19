@@ -2,5 +2,5 @@
 # pykickstart's own dependency, requests, isn't pinned: pip installs its
 # newest release.
 pykickstart==3.78
-shellcheck-py==0.11.0.1
+shellcheck-py==0.12.0.1
 ruff==0.17.8
