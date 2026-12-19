@@ -21,8 +21,7 @@
 # A full release's tag is its version, v0.<date>.<patch>. A pre-release's is
 # pre/ and its version, pre/v0.<date>.<patch>-pre.<n>, which the workflow's
 # token may create: the ruleset that keeps creating tags to the release App
-# leaves pre/ ones out. The version names the assets and goes into the build
-# evidence either way.
+# leaves pre/ ones out. The version names the assets either way.
 #
 # Until the publish job replaces them, a draft's notes are "Building in <run
 # URL>". That marks the drafts this workflow made, and which run made each:
