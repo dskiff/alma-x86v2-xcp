@@ -1,6 +1,6 @@
 #!/bin/bash
 # Mint an installation token for a GitHub App, scoped to this repository's
-# contents, and write it (masked) to $GITHUB_OUTPUT as token=<token>; or
+# contents (or to APP_PERMISSIONS), and write it (masked) to $GITHUB_OUTPUT as token=<token>; or
 # revoke one.
 # Usage: app-token.sh           mint
 #        app-token.sh revoke    revoke $TOKEN; only warns if that fails
@@ -9,11 +9,14 @@
 #   APP_CLIENT_ID    the App's Client ID (mint)
 #   APP_PRIVATE_KEY  the App's private key, PEM (mint)
 #   APP_SLUG         optional: fail unless the key is this App's (mint)
+#   APP_PERMISSIONS  optional: the token's permissions, a JSON object;
+#                    default {"contents":"write"} (mint)
 #   TOKEN            the token to revoke (revoke)
 #   GITHUB_REPOSITORY, GITHUB_API_URL, GITHUB_OUTPUT  set by Actions
 #
 # The token is an RS256 JWT signed with the App's key, exchanged for an
-# installation token with only contents: write on this one repository. The
+# installation token with only contents: write (or APP_PERMISSIONS) on this
+# one repository. The
 # key goes to openssl through a pipe and never touches the disk; it's checked
 # first, so a wrong secret fails with a message that says so. The JWT and
 # the token reach curl through a pipe too, never on a command line, where
@@ -93,9 +96,14 @@ if ! installation=$(call "${jwt}" "${api_url}/repos/${GITHUB_REPOSITORY}/install
   echo "::error::Couldn't find the App's installation on ${GITHUB_REPOSITORY}. A 404 above means the App isn't installed on it, or the Client ID is another App's." >&2
   exit 1
 fi
-body=$(jq -cn --arg repo "${GITHUB_REPOSITORY#*/}" '{repositories: [$repo], permissions: {contents: "write"}}')
+permissions=${APP_PERMISSIONS:-'{"contents":"write"}'}
+if ! jq -e 'type == "object" and length > 0 and all(.[]; . == "read" or . == "write")' <<<"${permissions}" >/dev/null 2>&1; then
+  echo "::error::APP_PERMISSIONS isn't a JSON object of read/write permissions: ${permissions}" >&2
+  exit 1
+fi
+body=$(jq -cn --arg repo "${GITHUB_REPOSITORY#*/}" --argjson permissions "${permissions}" '{repositories: [$repo], permissions: $permissions}')
 if ! token=$(call "${jwt}" -X POST "${api_url}/app/installations/${installation}/access_tokens" -d "${body}" | jq -er .token); then
-  echo "::error::Couldn't get an installation token for the App. A 422 above means it lacks Contents: Read and write on ${GITHUB_REPOSITORY}." >&2
+  echo "::error::Couldn't get an installation token for the App. A 422 above means it lacks one of ${permissions} on ${GITHUB_REPOSITORY}." >&2
   exit 1
 fi
 echo "::add-mask::${token}"
