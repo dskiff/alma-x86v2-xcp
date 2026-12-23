@@ -8,11 +8,11 @@
 #
 # The last line seals the rest: its SHA-256. A Renovate bump breaks the
 # seal, which marks the file stale until RPM lock rewrites it.
-repo baseos https://repo.almalinux.org/almalinux/10/BaseOS/x86_64_v2/os/ 1797881207
-repo appstream https://repo.almalinux.org/almalinux/10/AppStream/x86_64_v2/os/ 1797881209
-repo crb https://repo.almalinux.org/almalinux/10/CRB/x86_64_v2/os/ 1797881201
+repo baseos https://repo.almalinux.org/almalinux/10/BaseOS/x86_64_v2/os/ 1797944738
+repo appstream https://repo.almalinux.org/almalinux/10/AppStream/x86_64_v2/os/ 1797944740
+repo crb https://repo.almalinux.org/almalinux/10/CRB/x86_64_v2/os/ 1797944735
 repo extras https://repo.almalinux.org/almalinux/10/extras/x86_64_v2/os/ 1797070701
-repo epel https://repo.almalinux.org/almalinux-epel/10z/x86_64_v2/ 1797869402
+repo epel https://repo.almalinux.org/almalinux-epel/10z/x86_64_v2/ 1797927163
 comps baseos repodata/ca749bb0b66434360c4646c046cda42e544f73c9f8230cef2a3e134e40223ac6-comps.xml ca749bb0b66434360c4646c046cda42e544f73c9f8230cef2a3e134e40223ac6
 comps appstream repodata/1b4fb640b3021d9061e1b21c5cb51636042973e72128e34eccc9eceb487fb025-comps.xml 1b4fb640b3021d9061e1b21c5cb51636042973e72128e34eccc9eceb487fb025
 comps crb repodata/62def1f9bd20e34d230e8929c9e45e997014877427fde6d8a712a7d7349dbf2b-comps.xml 62def1f9bd20e34d230e8929c9e45e997014877427fde6d8a712a7d7349dbf2b
@@ -342,4 +342,4 @@ rpm baseos Packages/xz-libs-5.6.2-5.el10.x86_64_v2.rpm ee1212976b5fe79a82886d45a
 rpm baseos Packages/yum-4.20.0-28.el10.alma.1.noarch.rpm 564b74c1ffa400c0ef390947f0c77bd547196d30de3e33c9a44612eb00f866df 91350
 rpm baseos Packages/zlib-ng-compat-2.2.3-3.el10_1.x86_64_v2.rpm eefbe56b0c95282bdc455187f0bd955435766568029bebf3fa991bbccaf163f4 78547
 rpm baseos Packages/zstd-1.5.5-9.el10_3.1.x86_64_v2.rpm fa1d4eeb401aaadc2332a751fbb9909ca04e42c9797edd0719ae5373dd449486 497108
-# Seal: af1626a12658bc544ed81d377391c00b3fc36d1b1c1d10e7dbf8ee67d0004857
+# Seal: 7ec4fdd9780741eb90fae086e5ac1babda22c27072c68715410044d2562a7f9a
