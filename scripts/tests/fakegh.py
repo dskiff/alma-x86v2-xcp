@@ -32,7 +32,7 @@ import hashlib, json, os, subprocess, sys
 state = os.environ["FAKE_GH_STATE"]
 args = sys.argv[1:]
 assert args[0] == "api", args
-path, jq, method, fields, stdin_body = None, None, "GET", {}, None
+path, jq, method, fields, stdin_body, silent = None, None, "GET", {}, None, False
 i = 1
 while i < len(args):
     a = args[i]
@@ -49,6 +49,9 @@ while i < len(args):
     elif a == "--input":
         stdin_body = sys.stdin.read() if args[i + 1] == "-" else open(args[i + 1]).read()
         i += 2
+    elif a == "--silent":
+        silent = True
+        i += 1
     elif a.startswith("-"):
         i += 1
     else:
@@ -77,6 +80,8 @@ if stdin_body is not None or fields:
 
 
 def answer(data):
+    if silent:
+        sys.exit(0)
     if jq is None:
         sys.stdout.buffer.write(data)
         sys.exit(0)
@@ -89,6 +94,8 @@ if method == "POST" and path.endswith("/git/blobs"):
     answer(json.dumps({"sha": sha}).encode())
 if method == "POST" and (path.endswith("/git/trees") or path.endswith("/git/commits")):
     answer(json.dumps({"sha": counter()}).encode())
+if method == "POST" and path == "graphql":
+    answer(json.dumps({"data": {}}).encode())
 if method == "PATCH":
     f = os.path.join(state, "patch_outcomes")
     outcomes = open(f).read().splitlines()
