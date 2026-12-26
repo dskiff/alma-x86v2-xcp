@@ -102,9 +102,9 @@ def almalinux_version(os_release: Path) -> str:
     os-release, as the build evidence keeps it. fail() when the file or the
     line isn't there.
 
-    The one parser: release.yml's Package step names the assets after it
-    (through this file's almalinux-version verb), and check.py
-    records it in ledger entries.
+    The one parser: scripts/release/package.sh pack records it, and the
+    release's assets are named after it (through this file's
+    almalinux-version verb), and check.py records it in ledger entries.
     """
     m = OS_RELEASE_VERSION.search(os_release.read_text()) if os_release.is_file() else None
     if m is None:

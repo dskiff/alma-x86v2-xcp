@@ -15,8 +15,8 @@
 # --src builds the checkout in DIR rather than the current directory: Rebuild
 # builds the release's tree with this commit's scripts.
 #
-# The caller's environment passes the rest to ./build.sh: PKR_VAR_release,
-# RPM_LOCK=0 (an unlocked build, for RPM lock) and FINALIZE_REQUIRE_NORMALIZE=1
+# The caller's environment passes the rest to ./build.sh: RPM_LOCK=0 (an
+# unlocked build, for RPM lock) and FINALIZE_REQUIRE_NORMALIZE=1
 # (scripts/build/finalize.sh fails rather than leave a VHD it couldn't normalize).
 #
 # The build directory's absolute path, without a trailing slash, goes to the
