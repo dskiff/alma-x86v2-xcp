@@ -176,6 +176,16 @@ class JudgeTest(unittest.TestCase):
         self.assertIn("A locked RPM is gone", r["message"])
         self.assertEqual(r["checked"], [])
 
+    def test_build_job_failed_after_its_snapshot_is_broken(self):
+        # Packing the build for a release (scripts/release/package.sh) runs
+        # after the snapshot uploads: a failure there still leaves nothing to
+        # publish.
+        failures = [{"image": "alma9", "kind": "build", "step": "Pack", "cause": None}]
+        r = judge(build=build(C, D), commits=[commit(HEAD, PACKAGES)], failures=failures)
+        self.assertVerdict(r, "broken", "build-broken")
+        self.assertIn("step 'Pack' failed", r["message"])
+        self.assertEqual(r["checked"], [])
+
     def test_same_commit_differs_is_drift(self):
         r = judge(build=build(C, B), same_commit=True, commits=[])
         self.assertVerdict(r, "drift", "drift")
@@ -439,6 +449,10 @@ class HelpersTest(unittest.TestCase):
         self.assertIn("ISO", rc.match_cause("Z Error downloading: bad response code: 404"))
         self.assertIn("kvm", rc.match_cause("2026Z ##[error]/dev/kvm isn't available on this runner"))
         self.assertIn("disk", rc.match_cause("2026Z write: No space left on device"))
+        mismatch = "2026Z ##[error]rpms/alma9.lock installs AlmaLinux 9.8, but iso_url is the 9.9 installer: bump"
+        self.assertIn("installer ISO", rc.match_cause(mismatch))
+        # The set -x trace of the echo that prints it isn't the error itself.
+        self.assertIsNone(rc.match_cause("2026Z + echo '::error::rpms/alma9.lock installs AlmaLinux 9.8, but'"))
 
     def test_job_kind(self):
         self.assertEqual(rc.job_kind("Build alma9"), ("build", "alma9"))

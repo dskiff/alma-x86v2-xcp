@@ -57,7 +57,8 @@ and main's head, built again, has to match its first build.
 
 The verdict for one image, in order:
 
-  broken   main's build of it failed: nothing to compare.
+  broken   main's build of it failed, or packing it for a release did:
+           nothing to compare, or nothing to publish.
   drift    today's rebuild of the release (daily) doesn't give its published
            bytes or didn't finish; main's head built again isn't its first
            build (or main's head is the release's commit and isn't its
@@ -114,7 +115,7 @@ ALERTS = {
     "build-broken": {
         "title": "Release check: build broken",
         "color": "b60205",
-        "description": "The release check couldn't build main's images",
+        "description": "The release check couldn't build or pack main's images",
     },
 }
 ALL_CHECKED = frozenset(ALERTS)
@@ -162,6 +163,11 @@ SIGNATURES = [
     (
         re.compile(r"##\[error\]/dev/kvm isn't available"),
         "The runner had no /dev/kvm: a runner problem; the next run will likely pass",
+    ),
+    (
+        re.compile(r"##\[error\]rpms/alma[0-9]+\.lock installs AlmaLinux [^,]*, but iso_url is the [^ ]* installer"),
+        "The image installs a different AlmaLinux version than its installer ISO: bump whichever of the ISO and "
+        "the lockfile is behind",
     ),
     (
         re.compile(r"No space left on device"),
@@ -533,7 +539,10 @@ def judge(
             if f.get("image") == image and f["kind"] == kind
         ]
 
-    if build is None:
+    # A build job that failed after its snapshot uploaded (packing it for a
+    # release, scripts/release/package.sh) is broken too: there's nothing a
+    # release could publish.
+    if build is None or causes("build"):
         why = causes("build")
         out["details"] += why
         return verdict(

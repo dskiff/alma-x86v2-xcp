@@ -81,12 +81,12 @@ build {
   sources = ["source.qemu.alma9"]
 
   # Build evidence only (scripts/guest/collect-evidence.sh), not part of the image:
-  # a commit, release or time inside the image would make two builds of the
-  # same inputs differ.
+  # a commit or time inside the image would make two builds of the same
+  # inputs differ. No release version: a release publishes a build the
+  # Release check made before the version existed.
   provisioner "file" {
     content     = <<-YAML
 git_hash: "${var.git_hash}"
-release: "${var.release}"
 timestamp: "${local.timestamp}"
 source: "${source.name}"
 packer_version: "${packer.version}"

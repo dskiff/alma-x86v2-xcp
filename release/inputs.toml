@@ -160,9 +160,10 @@ globs = [
   # verify-iso.sh checks the ISO's signed checksum against these keys.
   "verify-iso.sh",
   "keys/**",
-  # The release's plan, draft, notes and version.
+  # The release's plan, draft, packaging, notes and version.
   "scripts/release/plan.sh",
   "scripts/release/draft.sh",
+  "scripts/release/package.sh",
   "scripts/release/notes.sh",
   "scripts/release/version.sh",
   # Mints the release App's token for the release and ledger jobs, and the

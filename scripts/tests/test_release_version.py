@@ -6,7 +6,6 @@ Run: python3 -m unittest discover -s scripts/tests
 from __future__ import annotations
 
 import importlib.util
-import re
 import subprocess
 import sys
 import unittest
@@ -58,14 +57,6 @@ def check(tag: str) -> str | None:
     return p.stdout.strip() if p.returncode == 0 else None
 
 
-def hcl_release_pattern() -> re.Pattern[str]:
-    """common.pkr.hcl's validation of the release variable, as a Python regex."""
-    text = (ROOT / "common.pkr.hcl").read_text()
-    m = re.search(r'can\(regex\("(.+?)", var\.release\)\)', text)
-    assert m, "common.pkr.hcl's release validation moved: update this test"
-    return re.compile(m.group(1).replace("\\\\", "\\"))
-
-
 class Check(unittest.TestCase):
     def test_check(self):
         for tag, expected in TAGS.items():
@@ -85,16 +76,6 @@ class Check(unittest.TestCase):
             with self.subTest(tag=tag):
                 is_full = expected is not None and expected.startswith("full ")
                 self.assertEqual(bool(rl.RELEASE_TAG.fullmatch(tag)), is_full)
-
-    def test_packer_pattern_agrees(self):
-        """common.pkr.hcl accepts dev and exactly the versions of release tags (less pre/)."""
-        pattern = hcl_release_pattern()
-        self.assertTrue(pattern.fullmatch("dev"))
-        versions = {tag.removeprefix("pre/") for tag in TAGS}
-        for version in versions:
-            with self.subTest(version=version):
-                expected = TAGS.get(version) is not None or TAGS.get("pre/" + version) is not None
-                self.assertEqual(bool(pattern.fullmatch(version)), expected)
 
     def test_arguments(self):
         self.assertEqual(run("check").returncode, 2)

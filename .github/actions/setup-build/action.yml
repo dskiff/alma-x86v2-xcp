@@ -16,6 +16,12 @@ inputs:
       locked RPMs are cached. An image with no lockfile yet (RPM lock's first
       run for a new one) skips the cache.
     required: true
+  build:
+    description: >-
+      Whether the job builds an image. 'false' sets up only what checking
+      and boot-testing a finished VHD needs (QEMU, the image tools and KVM),
+      skipping Packer, its plugins, the RPMs and the boot ISO.
+    default: "true"
 
 runs:
   using: composite
@@ -26,6 +32,7 @@ runs:
     # licence being unfree.)
     - name: Read tool versions from devbox.json
       id: version
+      if: inputs.build == 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       run: |
@@ -35,6 +42,7 @@ runs:
     # A tag, as in the workflows: .github/workflows/actions.lock pins it, for
     # every workflow that uses this action, and the runner checks that pin.
     - name: Setup Packer
+      if: inputs.build == 'true'
       uses: hashicorp/setup-packer@v3.4.0 # zizmor: ignore[unpinned-uses]
       with:
         version: ${{ steps.version.outputs.packer }}
@@ -151,6 +159,7 @@ runs:
     # sure to be cached.
     - name: RPM cache key
       id: rpm-key
+      if: inputs.build == 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -162,7 +171,7 @@ runs:
     # with no lockfile yet.
     - name: Restore the RPM cache
       id: rpm-restore
-      if: steps.rpm-key.outputs.skip != 'true'
+      if: inputs.build == 'true' && steps.rpm-key.outputs.skip != 'true'
       uses: actions/cache/restore@v6.1.0 # zizmor: ignore[unpinned-uses]
       with:
         path: ${{ steps.rpm-key.outputs.path }}
@@ -173,7 +182,7 @@ runs:
     # the locked ones, so a saved entry holds one lockfile's packages.
     - name: Fetch the locked RPMs
       id: rpm-fill
-      if: steps.rpm-key.outputs.skip != 'true'
+      if: inputs.build == 'true' && steps.rpm-key.outputs.skip != 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -187,7 +196,8 @@ runs:
     # so a failed build still leaves the packages cached.
     - name: Save the RPM cache
       if: >-
-        steps.rpm-key.outputs.skip != 'true'
+        inputs.build == 'true'
+        && steps.rpm-key.outputs.skip != 'true'
         && steps.rpm-restore.outputs.cache-hit != 'true'
         && steps.rpm-fill.outputs.complete == 'true'
       uses: actions/cache/save@v6.1.0 # zizmor: ignore[unpinned-uses]
@@ -202,6 +212,7 @@ runs:
     # when the job ends. Entries saved on main serve every branch and PR.
     - name: ISO cache key
       id: iso-key
+      if: inputs.build == 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -212,6 +223,7 @@ runs:
 
     # A tag, as above.
     - name: ISO cache
+      if: inputs.build == 'true'
       uses: actions/cache@v6.1.0 # zizmor: ignore[unpinned-uses]
       with:
         path: ~/.cache/packer
@@ -235,6 +247,7 @@ runs:
     # per-IP anonymous rate limit can't fail the job. Scoped to this step
     # only: build.sh's own `packer init` then finds the plugin installed.
     - name: packer init
+      if: inputs.build == 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
