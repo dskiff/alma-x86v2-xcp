@@ -33,9 +33,10 @@ This repo is licensed under MIT, though, and the resulting image is licensed und
 PKR_VAR_accelerator=kvm ./build.sh alma9   # on an x86 Linux host with /dev/kvm
 ```
 
-Run it inside `devbox shell`, which pins Packer, QEMU, xfsprogs and LVM. Each
-build writes `output/alma_<major>_<commit>_<timestamp>/`; follow the install
-with `tail -f output/<build>/serial.log`.
+Run it inside `devbox shell`, which pins Packer, QEMU, xfsprogs, LVM,
+mtools and dosfstools. Each build writes
+`output/alma_<major>_<commit>_<timestamp>/`; follow the install with
+`tail -f output/<build>/serial.log`.
 
 ## accounts
 

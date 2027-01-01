@@ -9,9 +9,10 @@ the images and docs/maintaining.md covers repo setup; this file is for working i
 - `./build.sh [<image>]` (`alma9`, `alma10`) runs Packer with QEMU (`alma*.pkr.hcl`,
   `common.pkr.hcl`, kickstarts in `http/`). Set `PKR_VAR_accelerator=kvm` on
   an x86 Linux host. Output goes to `output/alma_<major>_<commit>_<time>/`.
-- Run it inside `devbox shell` (or direnv): Packer, QEMU, xfsprogs and LVM are
-  pinned in `devbox.json`/`devbox.lock`, and CI uses those exact Nix store
-  paths (`.github/actions/setup-build`). Don't add tools from the runner's apt.
+- Run it inside `devbox shell` (or direnv): Packer, QEMU, xfsprogs, LVM,
+  mtools and dosfstools are pinned in `devbox.json`/`devbox.lock`, and CI uses
+  those exact Nix store paths (`.github/actions/setup-build`).
+  Don't add tools from the runner's apt.
 - Packages come only from `rpms/<image>.lock` (path + SHA-256 per RPM, from
   the repos in `rpms/<image>.repos`), served to the installer on loopback.
   `RPM_LOCK=0` builds from the floating repos; that's only for making a lock.

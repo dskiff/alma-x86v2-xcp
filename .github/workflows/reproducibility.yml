@@ -160,7 +160,7 @@ jobs:
           BUILD_DIR: ${{ steps.build.outputs.dir }}
         run: |
           vhds=("${BUILD_DIR}"/*.vhd)
-          scripts/repro/boot-test.sh "${vhds[0]}"
+          scripts/repro/boot-test.sh bios "${vhds[0]}"
 
       # The content digest with its manifests, the build evidence and the
       # files' digests: a few tens of MB, where the image is GBs. The runner's
