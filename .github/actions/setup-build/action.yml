@@ -55,14 +55,8 @@ runs:
         NIX_VERSION: "2.36.1"
         NIX_SHA256: f2e2db957cdd61d1553e1080e984044413cf46c714ce06ba2e2cc9b84297e678
       run: |
-        tools=(qemu xfsprogs lvm2)
-        # Rebuild uses this action on the latest release's tree, which may be
-        # from before devbox.json pinned these. Its build doesn't need them.
-        for tool in mtools dosfstools; do
-          if "${GITHUB_ACTION_PATH}/devbox-tools.sh" version devbox.json "${tool}"; then
-            tools+=("${tool}")
-          fi
-        done
+        # Every tool this tree pins, but Packer (installed above).
+        mapfile -t tools < <(jq -r '.packages | keys_unsorted[] | select(. != "packer")' devbox.json)
         paths=$("${GITHUB_ACTION_PATH}/devbox-tools.sh" paths . "${tools[@]}")
         key="nix-v1-$(printf '%s\n' "${NIX_SHA256}" "${paths}" | sha256sum | cut -c1-64)"
         {
