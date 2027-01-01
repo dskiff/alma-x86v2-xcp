@@ -17,6 +17,7 @@ ignoredisk --only-use=sda
 bootloader --timeout=3 --location=mbr --boot-drive=sda --append="console=tty0 no_timer_check net.ifnames=0"
 
 part /boot --onpart=sda2 --noformat
+part /boot/efi --onpart=sda4 --noformat --fsoptions='umask=0077,shortname=winnt'
 volgroup vg0 --noformat
 logvol /              --vgname=vg0 --name=root      --useexisting --fstype=xfs --mkfsoptions='-m uuid=${root_uuid}' --fsoptions='noatime'
 logvol /opt           --vgname=vg0 --name=opt       --noformat --fsoptions='nodev,noatime'
@@ -66,14 +67,20 @@ vgchange -an || true
 wipefs -a "$${disk}"
 udevadm settle
 
-# MBR with a fixed disk ID. The layout is what Anaconda made before: a 1 MiB
-# partition the MBR doesn't use, a 1 GiB /boot, and LVM on the rest.
+# The image boots in both BIOS and UEFI mode, from a GPT with fixed IDs:
+# 1. the BIOS boot partition, which holds GRUB's core image (1 MiB)
+# 2. /boot (1 GiB)
+# 3. LVM, on the rest of the disk. It is last on the disk, so that it can
+#    grow with it, and keeps the number it had when the images were BIOS-only.
+# 4. the EFI system partition (200 MiB), which is between 2 and 3. It starts
+#    on a 2 MiB boundary, a VHD block's (scripts/build/repack-esp.sh).
 sfdisk --wipe always "$${disk}" <<EOF
-label: dos
-label-id: 0x$(hexid disk | cut -c1-8)
-start=2048, size=2048, type=83
-start=4096, size=2097152, type=83, bootable
-start=2101248, type=8e
+label: gpt
+label-id: $(fsuuid disk)
+start=2048, size=2048, type=21686148-6449-6E6F-744E-656564454649, uuid=$(fsuuid part-bios), name="BIOS boot"
+start=4096, size=2097152, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, uuid=$(fsuuid part-boot), name="boot"
+start=2510848, type=E6D6D379-F507-44C2-A23C-238F2A3DF928, uuid=$(fsuuid part-lvm), name="LVM"
+start=2101248, size=409600, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, uuid=$(fsuuid part-esp), name="EFI System Partition"
 EOF
 udevadm settle
 
@@ -134,5 +141,7 @@ for lv in opt var logs auditlogs home; do
   mkfs.xfs -f -m uuid="$(fsuuid "$${lv}")" "/dev/vg0/$${lv}"
 done
 mkswap -U "$(fsuuid swap)" /dev/vg0/swap
+# scripts/build/repack-esp.sh makes this one again, with the same options.
+mkfs.vfat -F 32 -s 4 -i "$(hexid esp | cut -c1-8)" "$${disk}4"
 blkid
 %end

@@ -5,7 +5,7 @@ name: Reproducibility
 # digests differ (scripts/build/image-digest.sh): the partition table, disk IDs,
 # boot sectors, and every path in every filesystem with its content, metadata
 # and mtime. The report lists each difference, down to the path. One build of
-# each image is also booted (scripts/repro/boot-test.sh). See scripts/repro/.
+# each image is also booted, in BIOS and in UEFI mode (scripts/repro/boot-test.sh). See scripts/repro/.
 #
 # It runs on every pull request, so that its result can be a required check:
 # a workflow left out by a paths filter never reports, and a required check
@@ -160,7 +160,11 @@ jobs:
           BUILD_DIR: ${{ steps.build.outputs.dir }}
         run: |
           vhds=("${BUILD_DIR}"/*.vhd)
-          scripts/repro/boot-test.sh "${vhds[0]}"
+          for mode in bios uefi; do
+            echo "::group::${mode}"
+            scripts/repro/boot-test.sh "${mode}" "${vhds[0]}"
+            echo "::endgroup::"
+          done
 
       # The content digest with its manifests, the build evidence and the
       # files' digests: a few tens of MB, where the image is GBs. The runner's

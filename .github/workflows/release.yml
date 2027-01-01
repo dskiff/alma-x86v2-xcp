@@ -287,7 +287,11 @@ jobs:
           BUILD_DIR: ${{ steps.build.outputs.dir }}
         run: |
           vhds=("${BUILD_DIR}"/*.vhd)
-          scripts/repro/boot-test.sh "${vhds[0]}"
+          for mode in bios uefi; do
+            echo "::group::${mode}"
+            scripts/repro/boot-test.sh "${mode}" "${vhds[0]}"
+            echo "::endgroup::"
+          done
 
       # Release assets must be under 2 GiB, which the raw VHD may not be, so it
       # ships zstd-compressed. Each image also gets a checksum file (for the

@@ -6,11 +6,11 @@
 #    exactly the lockfile's.
 # 1. Converts the disk to a raw file.
 # 2. Runs scripts/build/finalize-disk.sh on it, which removes what the VM wrote
-#    while it shut down, clamps timestamps, rebuilds each XFS filesystem so
+#    while it shut down, clamps timestamps, rebuilds each filesystem so
 #    that the VHD's bytes are the same on every build, and writes the content
 #    digest to <build dir>/content-digest/ (scripts/build/image-digest.sh). That
-#    needs Linux, root (or passwordless sudo), LVM and mkfs.xfs 6.18 or
-#    later. On other hosts it is skipped with a warning; such a VHD works the
+#    needs Linux, root (or passwordless sudo), LVM, mtools, dosfstools and
+#    mkfs.xfs 6.18 or later. On other hosts it is skipped with a warning; such a VHD works the
 #    same but isn't reproducible. CI and release builds set
 #    FINALIZE_REQUIRE_NORMALIZE=1, which makes skipping an error.
 # 3. Converts the raw file to <build dir>/<build dir name>.vhd, with a fixed
@@ -52,6 +52,9 @@ if grep -qx 'rpms: "locked"' "${dir}/build-evidence/build_info.yaml"; then
     "${dir}/build-evidence/packages.txt" "${dir}/build-evidence/build-only-packages.txt"
 fi
 
+# The build VM's UEFI variables: they belong to the VM, not to its disk.
+rm -f "${dir}/efivars.fd"
+
 raw="${dir}/disk.raw"
 trap 'rm -f "${raw}"' EXIT
 qemu-img convert -O raw "${disk}" "${raw}"
@@ -68,6 +71,11 @@ if [[ "$(uname -s)" != Linux ]]; then
 elif ! as_root true 2>/dev/null; then
   cant_normalize="needs root or passwordless sudo"
 else
+  # mtools and dosfstools, for scripts/build/repack-esp.sh.
+  for tool in mcopy mkfs.vfat; do
+    # shellcheck disable=SC2016 # $1 is the inner shell's.
+    as_root sh -c 'command -v "$1"' sh "${tool}" >/dev/null || cant_normalize="needs ${tool}"
+  done
   # mkfs.xfs -p file=<dir>, for scripts/build/repack-xfs.sh.
   xfs_version=$(as_root mkfs.xfs -V 2>/dev/null | sed -nE 's/^mkfs\.xfs version ([0-9]+)\.([0-9]+).*/\1 \2/p' || true)
   read -r xfs_major xfs_minor <<<"${xfs_version:-0 0}"

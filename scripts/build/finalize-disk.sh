@@ -9,7 +9,8 @@
 #    <epoch> (scripts/build/normalize.sh)
 # 2. computes the disk's content digest (scripts/build/image-digest.sh)
 # 3. rebuilds each XFS filesystem so that its bytes are the same on every
-#    build (scripts/build/repack-xfs.sh)
+#    build (scripts/build/repack-xfs.sh), and the EFI system partition
+#    likewise (scripts/build/repack-esp.sh)
 # 4. computes the content digest again, into <out dir>, and fails unless it
 #    is step 2's: repacking must change nothing a VM sees
 # 5. deactivates the volume group and fixes the LVM metadata's commit stamps
@@ -38,6 +39,7 @@ disk_attach "${raw}"
 "${here}/normalize.sh" "${disk_loop}" "${epoch}"
 "${here}/image-digest.sh" "${disk_loop}" "${pre}"
 "${here}/repack-xfs.sh" "${disk_loop}"
+"${here}/repack-esp.sh" "${disk_loop}" "${epoch}"
 "${here}/image-digest.sh" "${disk_loop}" "${out}"
 
 if ! diff -u "${pre}/SHA256SUMS" "${out}/SHA256SUMS"; then

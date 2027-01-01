@@ -125,7 +125,7 @@ cat "${cmdline_files[@]}"
 # Nothing may be left: the kernel's console, GRUB's settings, or the commands
 # grub2-mkconfig makes of them in grub.cfg. The console the kickstart asks
 # for must still be there.
-serial_files=("${cmdline_files[@]}" /boot/grub2/grub.cfg)
+serial_files=("${cmdline_files[@]}" /boot/grub2/grub.cfg /boot/efi/EFI/almalinux/grub.cfg)
 if [[ -e /boot/grub2/grubenv ]]; then serial_files+=(/boot/grub2/grubenv); fi
 serial='console=ttyS|^GRUB_SERIAL_COMMAND=|^GRUB_TERMINAL.*=.*serial|^[[:space:]]*serial([[:space:]]|$)|^[[:space:]]*terminal_(input|output)[[:space:]].*serial'
 if grep -nE "${serial}" "${serial_files[@]}"; then
@@ -141,14 +141,14 @@ done
 # failed trim fails the build.
 # Trim each filesystem by path, not with -a: -a skips a disk that doesn't
 # advertise discard with no error, so it can trim nothing and exit 0.
-# Every filesystem in the kickstart is XFS.
+# Every filesystem in the kickstart is XFS, but for the EFI system partition.
 # On a host that can repack (scripts/build/repack-xfs.sh), deleted files never reach
 # the VHD: each filesystem is rebuilt from its files on a discarded device.
 # Elsewhere the VHD is the trimmed disk, and a trim can't free part of a 64 KiB
 # qcow2 cluster, so a small deleted file that shares a cluster with live data
 # stays in it. Overwrite anything secret before deleting it, as the host keys
 # are above.
-findmnt -rn -t xfs -o TARGET | while read -r mnt; do fstrim -v "$mnt"; done
+findmnt -rn -t xfs,vfat -o TARGET | while read -r mnt; do fstrim -v "$mnt"; done
 
 # Last: remove the throwaway build key: use cloud-init to install per-VM keys.
 # Packer keeps its current SSH connection open for the shutdown command.

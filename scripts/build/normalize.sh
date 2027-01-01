@@ -18,6 +18,7 @@
 #
 # Freed blocks needn't be trimmed here: scripts/build/repack-xfs.sh, which runs
 # next, recreates each filesystem, and mkfs.xfs discards the whole device.
+# (scripts/build/repack-esp.sh overwrites the whole EFI system partition.)
 
 set -eux -o pipefail
 
@@ -47,7 +48,10 @@ rewrite() {
 # One filesystem at a time, at its own mount point. Paths are relative to it.
 normalize_fs() {
   local name=$1 dev=$2
-  mount -o nouuid "${dev}" "${mnt}"
+  local options=nouuid
+  # FAT stores local times: read and write them as UTC.
+  if [[ "${name}" == esp ]]; then options=tz=UTC; fi
+  mount -o "${options}" "${dev}" "${mnt}"
   # The RPM database records when each package was installed
   # (scripts/build/rpmdb-times.py). It is on / on AlmaLinux 10, on /var on 9.
   local rpmdb=""
@@ -94,6 +98,11 @@ normalize_fs() {
       find "${mnt}" -type f -exec truncate -s 0 {} +
       ;;
   esac
+  # mtools can't copy a directory's time, so scripts/build/repack-esp.sh makes
+  # every one on the EFI system partition with this time.
+  if [[ "${name}" == esp ]]; then
+    find "${mnt}" -mindepth 1 -type d -exec touch -d "@${epoch}" {} +
+  fi
   # systemd's ConditionNeedsUpdate= compares this with /usr's mtime, which
   # the clamp below sets to the epoch.
   # (/etc/.updated is on the root filesystem, /var/.updated on /var's.)
@@ -108,6 +117,7 @@ normalize_fs() {
 }
 
 normalize_fs boot "${loop}p2"
+normalize_fs esp "${loop}p4"
 for lv in root opt var logs auditlogs home; do
   normalize_fs "${lv}" "/dev/vg0/${lv}"
 done

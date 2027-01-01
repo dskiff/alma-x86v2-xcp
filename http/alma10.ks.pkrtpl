@@ -32,7 +32,15 @@ services --enabled="sshd.service,tmp.mount,fstrim.timer,dnf-automatic.timer,xe-l
 ${repos}
 
 %packages --excludedocs --exclude-weakdeps --inst-langs=en
+# The image boots in both BIOS and UEFI mode. Anaconda installs the packages
+# for the mode the build VM runs in (UEFI) by itself; they're listed so that
+# the image doesn't depend on that.
 grub2-pc
+grub2-efi-x64
+shim-x64
+efibootmgr
+# fsck.vfat, for the EFI system partition.
+dosfstools
 tar
 logrotate
 
@@ -123,6 +131,14 @@ EOF
 echo '' >>/etc/fstab
 echo '# Harden /proc by mounting with hidepid' >>/etc/fstab
 echo 'proc /proc proc defaults,hidepid=2 0 0' >>/etc/fstab
+
+# GRUB for BIOS, too: the install runs in UEFI mode, so Anaconda set up only
+# the UEFI bootloader. Its core image goes in the BIOS boot partition
+# (http/storage.ks.pkrtpl). Both read the same /boot/grub2/grub.cfg: the one
+# on the EFI system partition only points there.
+grub2-install --target=i386-pc /dev/sda
+grep -q '^configfile ' /boot/efi/EFI/almalinux/grub.cfg
+test -f /boot/efi/EFI/BOOT/BOOTX64.EFI
 
 # Use zstd compression for initramfs
 cat <<"EOF" >/etc/dracut.conf.d/compression.conf

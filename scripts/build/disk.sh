@@ -8,7 +8,7 @@
 #   disk_detach              deactivate vg0 and detach; safe to call twice,
 #                            and from an EXIT trap after a failure
 #
-# The partitions are then ${disk_loop}p1 to p3, and the volumes /dev/vg0/<lv>
+# The partitions are then ${disk_loop}p1 to p4, and the volumes /dev/vg0/<lv>
 # (the kickstarts' layout, http/storage.ks.pkrtpl).
 #
 # Every image's volume group is vg0, and device-mapper names (vg0-root) are

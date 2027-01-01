@@ -17,9 +17,13 @@ source "qemu" "alma9" {
   http_content = {
     "/alma9.ks" = local.kickstarts.alma9
   }
+  # The boot ISO's UEFI menu is GRUB2, and starts on "Test this media". Press
+  # up for the plain install and 'e' to edit it, navigate to the kernel line,
+  # jump to end of line with Ctrl+E, append parameters, then Ctrl+X to boot.
   boot_command = [
     "<up><wait>",
-    "<tab><wait>",
+    "e<wait>",
+    "<down><down><leftCtrlOn>e<leftCtrlOff>",
     "<spacebar>",
     # For the build's serial.log: the install, and the image's boot and
     # shutdown in this build. scripts/guest/seal.sh keeps it out of the image.
@@ -28,9 +32,11 @@ source "qemu" "alma9" {
     "rd.multipath=0 rd.iscsi=0 rd.znet=0 rd.fcoe=0 net.ifnames=0",
     "<spacebar>",
     "inst.cmdline inst.ks=http://10.0.2.2:{{.HTTPPort}}/alma9.ks",
-    "<enter>",
+    "<leftCtrlOn>x<leftCtrlOff>",
   ]
-  boot_wait = "10s"
+  # The firmware takes longer than a BIOS to reach the menu, which waits a
+  # minute: keys typed before it is up are lost.
+  boot_wait = "20s"
   # The boot command is typed over VNC, which listens on 127.0.0.1 with no
   # password by default: any local user could type into the installer (and its
   # root shell on another console) before the image is sealed. The builder
@@ -56,6 +62,15 @@ source "qemu" "alma9" {
     ["-serial", "file:{{ .OutputDir }}/serial.log"],
     ["-display", "none"],
   ]
+
+  # Install in UEFI mode, so that Anaconda sets up the UEFI bootloader (shim
+  # and GRUB, on the EFI system partition); the kickstart adds GRUB for BIOS.
+  # build.sh passes the firmware that comes with QEMU. Its variable store
+  # isn't part of the image.
+  efi_boot          = true
+  efi_firmware_code = var.efi_firmware_code
+  efi_firmware_vars = var.efi_firmware_vars
+  efi_drop_efivars  = true
 
   cdrom_interface = "ide"
   net_device      = "virtio-net"

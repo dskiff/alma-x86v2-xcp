@@ -10,8 +10,9 @@
 # (scripts/build/disk.sh), as scripts/build/finalize-disk.sh passes; the caller then
 # holds disk.sh's lock. Two images have the same digest when they have:
 #   - the same partition table, the same bytes before the first partition
-#     (the MBR and GRUB's core image), the same unused first partition and
-#     the same swap volume
+#     (the protective MBR, GRUB's boot sector and the GPT), the same backup
+#     GPT, the same BIOS boot partition (GRUB's core image) and the same swap
+#     volume
 #   - the same filesystem and LVM IDs, labels and LVM layout
 #   - in every filesystem, the same paths, with the same type, mode, owner,
 #     link count, size, content, link target, device number, extended
@@ -83,6 +84,7 @@ sfdisk -d "${loop}" | sed "s|${loop}|DISK|g" >"${out}/layout/partitions.txt"
 devices=(
   "p1:${loop}p1"
   "boot:${loop}p2"
+  "esp:${loop}p4"
   "pv:${loop}p3"
   "root:/dev/vg0/root"
   "opt:/dev/vg0/opt"
@@ -107,16 +109,25 @@ done >"${out}/layout/blkid.txt"
 } | sed "s|${loop}|DISK|g" >"${out}/layout/lvm.txt"
 
 # The areas no filesystem covers, byte for byte: from the start of the disk to
-# the first partition (the MBR, and GRUB's core image after it), the first
-# partition, and swap.
+# the first partition (the MBR and the GPT), the backup GPT, the BIOS boot
+# partition (GRUB's core image), and swap.
 first_sector=$(sfdisk -d "${loop}" | sed -nE 's/^[^:]+ : start= *([0-9]+),.*/\1/p' | sort -n | head -1)
 [[ "${first_sector}" =~ ^[1-9][0-9]*$ ]] || {
   echo "ERROR: couldn't read the first partition's start from the partition table" >&2
   exit 1
 }
+# The backup GPT is the 33 sectors that end with its header, which the primary
+# header (sector 1) locates. That isn't always the end of the disk: the VHD
+# is a little larger than the disk it's made from.
+backup=$(od -An -j $((512 + 32)) -N 8 -t u8 --endian=little "${loop}" | tr -d ' ')
+[[ "$(dd if="${loop}" bs=512 skip="${backup}" count=1 status=none | head -c 8)" == "EFI PART" ]] || {
+  echo "ERROR: no backup GPT header at sector ${backup}" >&2
+  exit 1
+}
 {
   printf '%s  boot-sectors\n' "$(head -c "$((first_sector * 512))" "${loop}" | sha256sum | cut -d' ' -f1)"
   printf '%s  p1\n' "$(sha256sum <"${loop}p1" | cut -d' ' -f1)"
+  printf '%s  gpt-backup\n' "$(dd if="${loop}" bs=512 skip=$((backup - 32)) count=33 status=none | sha256sum | cut -d' ' -f1)"
   printf '%s  swap\n' "$(sha256sum </dev/vg0/swap | cut -d' ' -f1)"
 } >"${out}/layout/raw.sha256"
 
@@ -128,7 +139,10 @@ for entry in "${devices[@]}"; do
   esac
   # norecovery: never replay the log, which would write. nouuid: don't care
   # whether another filesystem with this UUID was mounted before.
-  mount -o ro,norecovery,nouuid "${dev}" "${mnt}"
+  # tz=UTC: FAT stores local times.
+  options=ro,norecovery,nouuid
+  if [[ "${name}" == esp ]]; then options=ro,tz=UTC; fi
+  mount -o "${options}" "${dev}" "${mnt}"
   python3 "${here}/manifest.py" "${mnt}" >"${out}/manifest/${name}"
   umount "${mnt}"
 done

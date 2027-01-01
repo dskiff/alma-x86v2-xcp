@@ -57,6 +57,20 @@ variable "rpm_repo_url" {
   }
 }
 
+# The build VM's UEFI firmware. The defaults only let `packer validate` run
+# without build.sh.
+variable "efi_firmware_code" {
+  type        = string
+  default     = "/usr/share/OVMF/OVMF_CODE.fd"
+  description = "The UEFI firmware the build VM boots with. build.sh sets it to the one that comes with QEMU (scripts/build/uefi-firmware.sh)."
+}
+
+variable "efi_firmware_vars" {
+  type        = string
+  default     = "/usr/share/OVMF/OVMF_VARS.fd"
+  description = "A blank variable store for efi_firmware_code, which each build copies. Set by build.sh."
+}
+
 # Build VM settings. They don't change the image (the kickstarts fix the
 # partition sizes), so a builder can fit them to its host with PKR_VAR_*
 # environment variables. The defaults suit dev machines, including macOS.

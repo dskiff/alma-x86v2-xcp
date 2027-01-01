@@ -1,20 +1,23 @@
 #!/bin/bash
-# Boot a finished image in QEMU, as a clone would first boot, and check it
+# Boot a finished image in QEMU, as a clone would first boot, in BIOS or UEFI
+# mode, and check it
 # comes up: cloud-init runs from a NoCloud seed, every filesystem mounts, and
 # SSH lets the default user in with the seed's key. The blocks the VHD leaves
 # out read as junk, not zeros, as they can in XCP-ng (scripts/repro/stale-fill.py).
-# Usage: boot-test.sh <image.vhd>      (needs qemu-system-x86_64, mtools,
+# Usage: boot-test.sh <bios|uefi> <image.vhd>
+#                                      (needs qemu-system-x86_64, mtools,
 #                                       dosfstools, ssh; KVM if available)
 #
 # The image itself is never written: the VM runs on a throwaway overlay.
 
 set -eux -o pipefail
 
-if [[ $# -ne 1 || ! -f "$1" ]]; then
-  echo "Usage: $0 <image.vhd>" >&2
+if [[ $# -ne 2 || ! "$1" =~ ^(bios|uefi)$ || ! -f "$2" ]]; then
+  echo "Usage: $0 <bios|uefi> <image.vhd>" >&2
   exit 2
 fi
-vhd=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+mode=$1
+vhd=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 
 work=$(mktemp -d)
 qemu=""
@@ -47,9 +50,23 @@ accel=tcg cpu=max
 if [[ -w /dev/kvm ]]; then accel=kvm cpu=host; fi
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 
+# QEMU's default firmware is a BIOS. In UEFI mode the variable store starts
+# blank, as a new VM's does: the firmware finds the image by the fallback path
+# on its EFI system partition (EFI/BOOT/BOOTX64.EFI).
+firmware=()
+if [[ "${mode}" == uefi ]]; then
+  ovmf=$("$(dirname "$0")/../build/uefi-firmware.sh")
+  install -m 0600 "${ovmf}/edk2-i386-vars.fd" "${work}/efivars.fd"
+  firmware=(
+    -drive "if=pflash,unit=0,format=raw,readonly=on,file=${ovmf}/edk2-x86_64-code.fd"
+    -drive "if=pflash,unit=1,format=raw,file=${work}/efivars.fd"
+  )
+fi
+
 qemu-system-x86_64 \
   -machine "q35,accel=${accel}" -cpu "${cpu}" \
   -smp 2 -m 2048 \
+  "${firmware[@]}" \
   -device virtio-scsi-pci,id=scsi0 \
   -drive "file=${work}/overlay.qcow2,if=none,id=d0,format=qcow2" -device scsi-hd,drive=d0,bus=scsi0.0 \
   -drive "file=${work}/seed.img,if=virtio,format=raw,readonly=on" \
@@ -84,12 +101,23 @@ if [[ "${state}" != running ]]; then
   echo "ERROR: the system isn't fully running (${state})" >&2
   status=1
 fi
-for m in / /boot /opt /var /var/log /var/log/audit /home; do
+booted=$(ssh_vm 'if [[ -d /sys/firmware/efi ]]; then echo uefi; else echo bios; fi')
+if [[ "${booted}" != "${mode}" ]]; then
+  echo "ERROR: the image booted in ${booted} mode, not ${mode}" >&2
+  status=1
+fi
+for m in / /boot /boot/efi /opt /var /var/log /var/log/audit /home; do
   ssh_vm "findmnt -n ${m} >/dev/null" || {
     echo "ERROR: ${m} isn't mounted" >&2
     status=1
   }
 done
+# The junk in the blocks the VHD leaves out mustn't reach the EFI system
+# partition's tables (scripts/build/repack-esp.sh).
+if ! ssh_vm 'sudo bash -c "umount /boot/efi && fsck.vfat -n /dev/disk/by-partlabel/EFI* && mount /boot/efi && ls -R /boot/efi"'; then
+  echo "ERROR: the EFI system partition is damaged" >&2
+  status=1
+fi
 # The image ships an empty resolv.conf; NetworkManager writes the clone's.
 if ! ssh_vm 'cat /etc/resolv.conf; getent ahosts repo.almalinux.org | head -1'; then
   echo "ERROR: DNS doesn't resolve" >&2
@@ -107,7 +135,8 @@ if ssh_vm 'sudo ausearch -m avc -ts boot 2>/dev/null | grep -q denied'; then
 fi
 # No serial console (scripts/guest/seal.sh): not on the kernel command line, no
 # login prompt on one, and so nothing written to the VM's serial port, by
-# GRUB or by the system.
+# GRUB or by the system. (Not checked in UEFI mode: the firmware sends its own
+# messages there, and GRUB's menu with them.)
 cmdline=$(ssh_vm 'cat /proc/cmdline')
 if [[ "${cmdline}" == *console=ttyS* || " ${cmdline} " != *" console=tty0 "* ]]; then
   echo "ERROR: the kernel command line's consoles aren't tty0 alone: ${cmdline}" >&2
@@ -117,7 +146,7 @@ if ssh_vm "systemctl is-active --quiet 'serial-getty@*.service'"; then
   echo "ERROR: a serial login prompt is running" >&2
   status=1
 fi
-if [[ -s "${work}/serial.log" ]]; then
+if [[ "${mode}" == bios && -s "${work}/serial.log" ]]; then
   echo "ERROR: the image wrote to the serial port:" >&2
   head -c 2000 "${work}/serial.log" >&2
   status=1

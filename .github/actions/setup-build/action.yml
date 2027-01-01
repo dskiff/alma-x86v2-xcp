@@ -1,7 +1,7 @@
 name: Set up an image build
 description: >-
-  Packer (the version devbox.json pins), QEMU, xfsprogs and LVM (the builds
-  devbox.lock pins, through Nix), the other image tools from Ubuntu, KVM for
+  Packer (the version devbox.json pins), QEMU, xfsprogs, LVM, mtools and
+  dosfstools (the builds devbox.lock pins, through Nix), the other image tools from Ubuntu, KVM for
   the runner user, Packer's plugins, the boot ISO and the locked RPMs, from
   the Actions cache where it has them. What every workflow that builds an
   image needs before it runs build.sh.
@@ -55,13 +55,22 @@ runs:
         NIX_VERSION: "2.36.1"
         NIX_SHA256: f2e2db957cdd61d1553e1080e984044413cf46c714ce06ba2e2cc9b84297e678
       run: |
-        paths=$("${GITHUB_ACTION_PATH}/devbox-tools.sh" paths . qemu xfsprogs lvm2)
+        tools=(qemu xfsprogs lvm2)
+        # A release's tree from before the images had an EFI system partition
+        # (Rebuild builds the latest one) doesn't pin these, or need them.
+        for tool in mtools dosfstools; do
+          if "${GITHUB_ACTION_PATH}/devbox-tools.sh" version devbox.json "${tool}"; then
+            tools+=("${tool}")
+          fi
+        done
+        paths=$("${GITHUB_ACTION_PATH}/devbox-tools.sh" paths . "${tools[@]}")
         key="nix-v1-$(printf '%s\n' "${NIX_SHA256}" "${paths}" | sha256sum | cut -c1-64)"
         {
           echo "key=${key}"
           echo "path=${RUNNER_TEMP}/nix-cache"
           echo "version=${NIX_VERSION}"
           echo "sha256=${NIX_SHA256}"
+          echo "tools=${tools[*]}"
         } >>"${GITHUB_OUTPUT}"
         echo "Nix cache key: ${key}"
 
@@ -100,13 +109,15 @@ runs:
     # these. finalize.sh passes PATH through sudo, so the disk is repacked
     # with them too (Ubuntu's xfsprogs and LVM stay installed, for their
     # udev rules, which make /dev/vg0/<lv>).
-    - name: QEMU, xfsprogs and LVM from devbox.lock
+    - name: QEMU and the disk tools from devbox.lock
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         NIX_CACHE: ${{ steps.nix.outputs.path }}
+        TOOLS: ${{ steps.nix.outputs.tools }}
       run: |
-        "${GITHUB_ACTION_PATH}/devbox-tools.sh" install . "${NIX_CACHE}" qemu xfsprogs lvm2
+        read -ra tools <<<"${TOOLS}"
+        "${GITHUB_ACTION_PATH}/devbox-tools.sh" install . "${NIX_CACHE}" "${tools[@]}"
 
     # Only when the key wasn't there already (entries can't be overwritten),
     # rewritten to hold just this key's paths, so an older entry restored by
@@ -117,8 +128,10 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         NIX_CACHE: ${{ steps.nix.outputs.path }}
+        TOOLS: ${{ steps.nix.outputs.tools }}
       run: |
-        "${GITHUB_ACTION_PATH}/devbox-tools.sh" save . "${NIX_CACHE}" qemu xfsprogs lvm2
+        read -ra tools <<<"${TOOLS}"
+        "${GITHUB_ACTION_PATH}/devbox-tools.sh" save . "${NIX_CACHE}" "${tools[@]}"
 
     # A tag, as above.
     - name: Save the Nix cache
@@ -128,14 +141,13 @@ runs:
         path: ${{ steps.nix.outputs.path }}
         key: ${{ steps.nix.outputs.key }}
 
-    # mtools and dosfstools for the boot test's seed disk, createrepo-c for
-    # the local repository scripts/build/rpm-lock.py builds, zstd for compressing
+    # createrepo-c for the local repository scripts/build/rpm-lock.py builds, zstd for compressing
     # the release's VHD and for scripts/build/rpm-lock.py.
     - name: Install image tools
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y zstd createrepo-c mtools dosfstools
+        sudo apt-get install -y zstd createrepo-c
 
     # The locked RPMs (rpms/<image>.lock), kept in the Actions cache so a
     # release tag still rebuilds after upstream deletes its packages: EPEL

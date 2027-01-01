@@ -17,7 +17,7 @@ source "qemu" "alma10" {
   http_content = {
     "/alma10.ks" = local.kickstarts.alma10
   }
-  # AlmaLinux 10 boot ISO uses GRUB2 (not isolinux like AL9).
+  # The boot ISO's menu is GRUB2.
   # Press 'e' to edit the default entry, navigate to the kernel line,
   # jump to end of line with Ctrl+E, append parameters, then Ctrl+X to boot.
   boot_command = [
@@ -33,7 +33,9 @@ source "qemu" "alma10" {
     "inst.cmdline inst.ks=http://10.0.2.2:{{.HTTPPort}}/alma10.ks",
     "<leftCtrlOn>x<leftCtrlOff>",
   ]
-  boot_wait = "10s"
+  # The firmware takes longer than a BIOS to reach the menu, which waits a
+  # minute: keys typed before it is up are lost.
+  boot_wait = "20s"
   # The boot command is typed over VNC, which listens on 127.0.0.1 with no
   # password by default: any local user could type into the installer (and its
   # root shell on another console) before the image is sealed. The builder
@@ -59,6 +61,15 @@ source "qemu" "alma10" {
     ["-serial", "file:{{ .OutputDir }}/serial.log"],
     ["-display", "none"],
   ]
+
+  # Install in UEFI mode, so that Anaconda sets up the UEFI bootloader (shim
+  # and GRUB, on the EFI system partition); the kickstart adds GRUB for BIOS.
+  # build.sh passes the firmware that comes with QEMU. Its variable store
+  # isn't part of the image.
+  efi_boot          = true
+  efi_firmware_code = var.efi_firmware_code
+  efi_firmware_vars = var.efi_firmware_vars
+  efi_drop_efivars  = true
 
   cdrom_interface = "ide"
   net_device      = "virtio-net"

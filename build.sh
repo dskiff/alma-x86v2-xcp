@@ -65,6 +65,13 @@ vars=(
   -var "build_ssh_public_key=${build_ssh_public_key}"
 )
 
+# The build VM boots in UEFI mode, with the firmware that comes with QEMU.
+firmware=$(scripts/build/uefi-firmware.sh)
+vars+=(
+  -var "efi_firmware_code=${firmware}/edk2-x86_64-code.fd"
+  -var "efi_firmware_vars=${firmware}/edk2-i386-vars.fd"
+)
+
 # Packages. A locked build (the default) installs exactly the packages
 # rpms/<image>.lock lists, from a repository of only those that this script
 # serves to the installer on the host's loopback. RPM_LOCK=0 installs from the

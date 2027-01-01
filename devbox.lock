@@ -1,6 +1,52 @@
 {
   "lockfile_version": "1",
   "packages": {
+    "dosfstools@4.2": {
+      "last_modified": "2026-12-17T07:46:21Z",
+      "resolved": "github:NixOS/nixpkgs/1e69be93f90631933f1b6cb823bc985c152d2575#dosfstools",
+      "source": "devbox-search",
+      "version": "4.2",
+      "systems": {
+        "aarch64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/8j11lr0p61vfns9n9jdl4s62xsr5sjxd-dosfstools-4.2",
+              "default": true
+            },
+            {
+              "name": "man",
+              "path": "/nix/store/1crvpf2x17hf0qz23zghk76vxcyas4gp-dosfstools-4.2-man",
+              "default": true
+            },
+            {
+              "name": "doc",
+              "path": "/nix/store/r4q7pblgml7a836b28lna2mn7q1bxms8-dosfstools-4.2-doc"
+            }
+          ],
+          "store_path": "/nix/store/8j11lr0p61vfns9n9jdl4s62xsr5sjxd-dosfstools-4.2"
+        },
+        "x86_64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/w0vkz3xlxw16bl7lmf1s9d30l5nmrz5k-dosfstools-4.2",
+              "default": true
+            },
+            {
+              "name": "man",
+              "path": "/nix/store/4286fiv6zwnmk9wjp9a6xh3jqwsvx1l5-dosfstools-4.2-man",
+              "default": true
+            },
+            {
+              "name": "doc",
+              "path": "/nix/store/rgcpa24xwcrh9g9hrjajlwnwzw98i9r7-dosfstools-4.2-doc"
+            }
+          ],
+          "store_path": "/nix/store/w0vkz3xlxw16bl7lmf1s9d30l5nmrz5k-dosfstools-4.2"
+        }
+      }
+    },
     "github:NixOS/nixpkgs/nixpkgs-unstable": {
       "last_modified": "2026-12-24T13:03:40Z",
       "resolved": "github:NixOS/nixpkgs/c6886d43ba48ee635b6fdd0959ce725b4d72efd2?lastModified=1798117420&narHash=sha256-3JbMOm22c9%2BedqJPdHHyrNy2zn7h1H2W5NJuYBT8C%2FM%3D"
@@ -66,6 +112,52 @@
             }
           ],
           "store_path": "/nix/store/sm4b1vl7578rl2yiss62acs7ls7qinad-lvm2-2.03.31"
+        }
+      }
+    },
+    "mtools@4.0.50": {
+      "last_modified": "2026-12-17T07:46:21Z",
+      "resolved": "github:NixOS/nixpkgs/1e69be93f90631933f1b6cb823bc985c152d2575#mtools",
+      "source": "devbox-search",
+      "version": "4.0.50",
+      "systems": {
+        "aarch64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/yfv5i3c82ifckxwasz39whgdpk8s59qm-mtools-4.0.50",
+              "default": true
+            },
+            {
+              "name": "man",
+              "path": "/nix/store/sqk5fhf2vw9cdmmlcrflmjf4xqxvr4j8-mtools-4.0.50-man",
+              "default": true
+            },
+            {
+              "name": "info",
+              "path": "/nix/store/csb46ns92mpp2zj5mff1rz6bn2sa6sll-mtools-4.0.50-info"
+            }
+          ],
+          "store_path": "/nix/store/yfv5i3c82ifckxwasz39whgdpk8s59qm-mtools-4.0.50"
+        },
+        "x86_64-linux": {
+          "outputs": [
+            {
+              "name": "out",
+              "path": "/nix/store/g9fs1pzxwimk5pnhdymsmwwzrgfksvsq-mtools-4.0.50",
+              "default": true
+            },
+            {
+              "name": "man",
+              "path": "/nix/store/cm0aq47jxnpxvwfmb45n8zmrdfzfm2vr-mtools-4.0.50-man",
+              "default": true
+            },
+            {
+              "name": "info",
+              "path": "/nix/store/j88m8w3l3n32nrryfnp9b78wmy6i0g1g-mtools-4.0.50-info"
+            }
+          ],
+          "store_path": "/nix/store/g9fs1pzxwimk5pnhdymsmwwzrgfksvsq-mtools-4.0.50"
         }
       }
     },
