@@ -43,8 +43,11 @@ names it. A job naming a missing environment creates it unrestricted.
    - `main`: require **CI**, **Reproducible** and **Automerge scope**, and
      require branches to be up to date.
 2. **Apps.** For each: no webhook, no events, "Only on this account",
-   installed on this repo only, with one permission, **Contents: Read and
-   write**. Never grant **Workflows**. Each bypasses only the rulesets above.
+   installed on this repo only, with **Contents: Read and write**. The RPM
+   lock App also needs **Pull requests: Read and write**, to turn auto-merge
+   back on for a Renovate RPM PR that Renovate reopened without it (see RPM
+   lock push's "Keep auto-merge on"). Never grant **Workflows**. Each
+   bypasses only the rulesets above.
 3. **Environments.** Deployment branches: only `main`.
    - `rpm-lock`: secret `RPM_LOCK_APP_PRIVATE_KEY`; variables
      `RPM_LOCK_APP_CLIENT_ID` and `RPM_LOCK_APP_SLUG`.
@@ -64,6 +67,9 @@ every release.
 - **Old commits.** Anyone with write access can re-run an old run on `main`,
   which runs that commit's scripts with the App keys.
 - **Other branches.** The RPM lock App can write any branch no ruleset covers.
+  Its key can also turn on auto-merge for any PR; the workflow only does so
+  for Renovate's own PR from `renovate/rpm-repositories`, at the commit it
+  just pushed, and main's required checks still gate the merge.
   Automerge scope only checks Renovate's branches, and any lockfile still has
   to use the branch's `rpms/<image>.repos`.
 - **`pre/` tags.** Any branch can create them and no one can delete them.

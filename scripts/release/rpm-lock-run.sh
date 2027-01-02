@@ -37,6 +37,16 @@
 #       fast-forward-only ref update. If the branch moved meanwhile, the
 #       update is refused and it plans again from the new head, up to four
 #       times. Prints what it did.
+#   rpm-lock-run.sh automerge <branch> <sha>
+#       Turn GitHub's auto-merge (squash) back on for Renovate's open PR
+#       from <branch>, if it's off and the PR's head is still <sha>, the
+#       commit push just made. Renovate turns auto-merge on when it opens a
+#       PR or pushes to an open one, but not when it reopens one it had
+#       closed as "autoclosed" (its tryReuseAutoclosedPr), so a reopened RPM
+#       PR would pass every check and then sit. Prints "on" (already on),
+#       "moved" (the head isn't <sha>: a later push's run sees to it),
+#       "notrenovate" (no open PR from <branch> by Renovate) or "enabled".
+#       Needs a token that may write pull requests.
 #
 # Any other exit status is an error, such as a failed API call. Callers
 # treat it as one, never as an answer.
@@ -276,6 +286,41 @@ push() {
   fail "${branch} kept moving; gave up after four tries"
 }
 
+automerge() {
+  local branch=$1 sha=$2 pr
+  check_branch "${branch}"
+  [[ "${sha}" =~ ${sha_re} ]] || fail "not a commit sha: ${sha@Q}"
+  pr="$(gh api "${repo}/pulls?state=open&head=${GITHUB_REPOSITORY%%/*}:${branch}&per_page=100" \
+    --jq '[.[] | select(.user.login == "renovate[bot]" and .head.repo.full_name == .base.repo.full_name)]')" \
+    || fail "couldn't list ${branch}'s PRs"
+  case "$(jq length <<<"${pr}")" in
+    0)
+      echo notrenovate
+      exit 0
+      ;;
+    1) ;;
+    *) fail "more than one open PR from ${branch}" ;;
+  esac
+  if [[ "$(jq -r '.[0].head.sha' <<<"${pr}")" != "${sha}" ]]; then
+    echo moved
+    exit 0
+  fi
+  if [[ "$(jq -r '.[0].auto_merge != null' <<<"${pr}")" == true ]]; then
+    echo on
+    exit 0
+  fi
+  # expectedHeadOid: GitHub refuses if the head moved on since the check
+  # above, so auto-merge is only ever turned on for the commit just pushed.
+  # Every merge still waits for main's required checks.
+  # shellcheck disable=SC2016 # GraphQL variables, not shell ones
+  gh api graphql \
+    -f query='mutation($id: ID!, $sha: GitObjectID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH, expectedHeadOid: $sha}) { clientMutationId } }' \
+    -f id="$(jq -r '.[0].node_id' <<<"${pr}")" -f sha="${sha}" --silent \
+    || fail "couldn't turn auto-merge on for PR #$(jq -r '.[0].number' <<<"${pr}")"
+  echo "::notice::Turned auto-merge back on for PR #$(jq -r '.[0].number' <<<"${pr}")" >&2
+  echo enabled
+}
+
 if [[ "${1:-}" != is-input ]]; then
   repo="repos/${GITHUB_REPOSITORY:?}"
 fi
@@ -305,5 +350,9 @@ case "${1:-}" in
     [[ $# -ge 7 ]] || fail "usage: push <branch> <from> <run> <run url> <dir> <image>=<blob sha>..."
     push "${@:2}"
     ;;
-  *) fail "usage: is-input | images | fetch | inputs-changed | plan | push" ;;
+  automerge)
+    [[ $# -eq 3 ]] || fail "usage: automerge <branch> <sha>"
+    automerge "$2" "$3"
+    ;;
+  *) fail "usage: is-input | images | fetch | inputs-changed | plan | push | automerge" ;;
 esac

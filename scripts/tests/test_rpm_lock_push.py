@@ -96,8 +96,21 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn("environment:", self.jobs["check"])
         self.assertNotIn("secrets.", self.jobs["check"])
         self.assertIn("      name: rpm-lock\n", self.jobs["push"])
-        self.assertEqual(self.text.count("secrets."), 1)
-        self.assertIn("APP_PRIVATE_KEY: ${{ secrets.RPM_LOCK_APP_PRIVATE_KEY }}", self.jobs["push"])
+        # Two mints: the push's token, then auto-merge's.
+        self.assertEqual(self.text.count("secrets."), 2)
+        self.assertEqual(self.jobs["push"].count("APP_PRIVATE_KEY: ${{ secrets.RPM_LOCK_APP_PRIVATE_KEY }}"), 2)
+
+    def test_only_the_auto_merge_token_writes_pull_requests(self):
+        push = self.jobs["push"]
+        self.assertEqual(push.count("APP_PERMISSIONS:"), 1)
+        mint = push[push.index("- name: Get the App's token for auto-merge") :]
+        mint = mint[: mint.index("\n      - name:")]
+        self.assertIn("steps.push.outputs.pushed != '' && env.BRANCH == 'renovate/rpm-repositories'", mint)
+        self.assertIn('APP_PERMISSIONS: \'{"contents":"write","pull_requests":"write"}\'', mint)
+        # Minted after the push's token is revoked.
+        self.assertLess(
+            push.index("- name: Revoke the App's token"), push.index("- name: Get the App's token for auto-merge")
+        )
 
     def test_checks_out_only_mains_commit(self):
         steps = re.findall(r"uses: actions/checkout@\S+\n        with:\n((?:          .*\n)+)", self.text)
@@ -119,7 +132,7 @@ class WorkflowTest(unittest.TestCase):
         it can't place counts as a command."""
         push = self.jobs["push"]
         blocks = re.findall(r"^        run: (?:\|\n((?:          .*\n|\n)+)|(.+)\n)", push, re.M)
-        self.assertEqual(len(blocks), 5)
+        self.assertEqual(len(blocks), 8)
         found = []
         for block, line in blocks:
             text = re.sub(r"\\\n\s*", " ", block or line)  # joined continuation lines
@@ -461,6 +474,57 @@ class RunScriptTest(unittest.TestCase):
         # Between tries only: nothing to wait for after the last.
         self.assertEqual(self.slept.read_text().split(), ["5", "10", "15"])
 
+    # automerge
+
+    def pulls(self, prs: list[dict]) -> None:
+        self.gh.fixture(f"repos/{REPO}/pulls?state=open&head=o:renovate/rpm-repositories&per_page=100", prs)
+
+    def pr(self, head: int, auto_merge=None, user: str = "renovate[bot]", fork: bool = False) -> dict:
+        return {
+            "number": 93,
+            "node_id": "PR_x",
+            "user": {"login": user},
+            "head": {"sha": sha(head), "repo": {"full_name": "f/r" if fork else REPO}},
+            "base": {"repo": {"full_name": REPO}},
+            "auto_merge": auto_merge,
+        }
+
+    def automerge(self, head: int = 2):
+        return self.run_script("automerge", "renovate/rpm-repositories", sha(head))
+
+    def test_automerge_turns_it_on_for_the_pushed_commit(self):
+        self.pulls([self.pr(2)])
+        r = self.automerge()
+        self.assertEqual((r.returncode, r.stdout), (0, "enabled\n"), r.stderr)
+        [call] = [b for b in self.gh.bodies() if b["path"] == "graphql"]
+        self.assertEqual(call["body"]["id"], "PR_x")
+        self.assertEqual(call["body"]["sha"], sha(2))
+        self.assertIn("expectedHeadOid: $sha", call["body"]["query"])
+        self.assertIn("mergeMethod: SQUASH", call["body"]["query"])
+
+    def test_automerge_leaves_it_alone(self):
+        cases = {
+            "on\n": [self.pr(2, auto_merge={"merge_method": "squash"})],
+            "moved\n": [self.pr(3)],
+            "notrenovate\n": [],
+        }
+        for want, prs in cases.items():
+            with self.subTest(want=want):
+                self.pulls(prs)
+                r = self.automerge()
+                self.assertEqual((r.returncode, r.stdout), (0, want), r.stderr)
+        for pr in (self.pr(2, user="someone"), self.pr(2, fork=True)):
+            with self.subTest(pr=pr):
+                self.pulls([pr])
+                self.assertEqual(self.automerge().stdout, "notrenovate\n")
+        self.assertNotIn("POST graphql", self.gh.log())
+
+    def test_automerge_errors(self):
+        self.pulls([self.pr(2), self.pr(2)])
+        self.assertEqual(self.automerge().returncode, 2)
+        self.assertEqual(self.run_script("automerge", "renovate/rpm-repositories", "xyz").returncode, 2)
+        self.assertEqual(self.run_script("automerge", "../main", sha(2)).returncode, 2)
+
     # images and fetch
 
     def artifacts(self, run: int, entries: list[dict], query: str = "per_page=100", total: int | None = None) -> None:
@@ -611,6 +675,39 @@ class MatchStepTest(unittest.TestCase):
                 self.assertEqual(self.step(found).returncode, 1)
         (self.dir / "locks" / "alma10.lock").write_bytes(b"x")
         self.assertEqual(self.step(self.good).returncode, 1)
+
+
+@needs_tools
+class PushStepTest(unittest.TestCase):
+    """The push job's "Commit and push" step: it names the commit it pushed."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.gh = Fake(self.dir / "gh", REPO)
+        self.work = self.dir / "work"
+        script = self.work / "scripts" / "release" / "rpm-lock-run.sh"
+        script.parent.mkdir(parents=True)
+        self.output = self.dir / "output"
+        self.output.touch()
+        self.script = script
+
+    def step(self, says: str):
+        self.script.write_text(f"#!/bin/sh\nprintf '%s\\n' {says!r}\n")
+        self.script.chmod(0o755)
+        env = {"GITHUB_OUTPUT": str(self.output), "LOCKS_FOUND": f"alma9={sha(1)}", "RUNNER_TEMP": str(self.dir)}
+        return run_step(self.gh, PUSH, "Commit and push", env, cwd=self.work)
+
+    def test_pushed(self):
+        r = self.step(f"Pushed {sha(7)} to renovate/rpm-repositories")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.output.read_text(), f"pushed={sha(7)}\n")
+
+    def test_nothing_pushed(self):
+        for says in ("standdown", "uptodate"):
+            with self.subTest(says=says):
+                self.assertEqual(self.step(says).returncode, 0)
+                self.assertEqual(self.output.read_text(), "")
 
 
 if __name__ == "__main__":
